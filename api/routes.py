@@ -1,0 +1,706 @@
+"""
+FastAPI route definitions.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+from pathlib import Path
+from typing import Any, List, Optional
+
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+from sqlalchemy.orm import Session
+
+_CONCURRENCY_LIMIT = int(os.environ.get("KLEVER_CONCURRENCY_LIMIT", "10"))
+
+from core.builder import Builder
+from core.discovery_agent import DiscoveryState, process_message
+from core.sandbox import FileResult, Sandbox
+from core.spec_generator import generate_project_name as _generate_project_name
+from core.spec_generator import generate_spec as _generate_spec
+from core.spec_schema import AgentSpec
+from storage.db import get_db
+from storage.models import Conversation, GeneratedAgent, Project, Spec
+from templates.base import AgentConfig
+
+UPLOADS_DIR = Path("uploads")
+
+router = APIRouter()
+
+
+def _unique_filename(directory: Path, filename: str) -> str:
+    """Return a filename that doesn't collide with existing files in directory."""
+    stem = Path(filename).stem
+    suffix = Path(filename).suffix
+    candidate = filename
+    counter = 0
+    while (directory / candidate).exists():
+        counter += 1
+        candidate = f"{stem}_{counter}{suffix}"
+    return candidate
+
+
+# ---------------------------------------------------------------------------
+# Request / response models (kept in routes.py for now; move to api/schemas.py
+# once the number of models warrants it)
+# ---------------------------------------------------------------------------
+
+
+class CreateProjectRequest(BaseModel):
+    name: str
+
+
+class CreateProjectResponse(BaseModel):
+    id: str
+    name: str
+    status: str
+
+
+class MessageRequest(BaseModel):
+    message: str
+    uploaded_files: Optional[list[str]] = None
+
+
+class MessageResponse(BaseModel):
+    reply: str
+    conversation_id: str
+    ready_for_spec: bool
+    missing_fields: list[str]
+
+
+class UploadResponse(BaseModel):
+    path: str
+    original_name: str
+
+
+class ProjectStateResponse(BaseModel):
+    project_id: str
+    messages: list[dict[str, Any]]
+    ready_for_spec: bool
+    missing_fields: list[str]
+
+
+class GenerateSpecResponse(BaseModel):
+    spec_id: str
+    spec_data: dict[str, Any]
+
+
+class BuildResponse(BaseModel):
+    agent_id: str
+    template_id: str
+    system_prompt: str
+    tools: list[dict[str, Any]]
+    few_shot_examples: list[dict[str, Any]]
+    metadata: dict[str, Any]
+
+
+class AgentConfigResponse(BaseModel):
+    agent_id: str
+    system_prompt: str
+    tools: list[dict[str, Any]]
+    few_shot_examples: list[dict[str, Any]]
+    metadata: dict[str, Any]
+
+
+class ProjectListItem(BaseModel):
+    id: str
+    name: str
+    created_at: str
+    status: str
+
+
+class UpdateProjectRequest(BaseModel):
+    name: str
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/projects",
+    response_model=CreateProjectResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a new project",
+)
+def create_project(
+    body: CreateProjectRequest,
+    db: Session = Depends(get_db),
+) -> CreateProjectResponse:
+    """Create a new firm project and return its ID."""
+    project = Project(name=body.name)
+    db.add(project)
+    db.commit()
+    db.refresh(project)
+    return CreateProjectResponse(id=project.id, name=project.name, status=project.status)
+
+
+@router.get(
+    "/projects",
+    response_model=list[ProjectListItem],
+    summary="List all projects with derived status",
+)
+def list_projects(db: Session = Depends(get_db)) -> list[ProjectListItem]:
+    """
+    Return all projects ordered newest-first, with a status string derived from
+    the presence of child records: 'Agent built' > 'Spec ready' > 'Discovery'.
+    """
+    projects = db.query(Project).order_by(Project.created_at.desc()).all()
+    result: list[ProjectListItem] = []
+    for p in projects:
+        has_agent = (
+            db.query(GeneratedAgent)
+            .filter(GeneratedAgent.project_id == p.id)
+            .first()
+        ) is not None
+        has_spec = (
+            db.query(Spec)
+            .filter(Spec.project_id == p.id)
+            .first()
+        ) is not None
+        if has_agent:
+            derived_status = "Agent built"
+        elif has_spec:
+            derived_status = "Spec ready"
+        else:
+            derived_status = "Discovery"
+        result.append(
+            ProjectListItem(
+                id=p.id,
+                name=p.name,
+                created_at=p.created_at.isoformat(),
+                status=derived_status,
+            )
+        )
+    return result
+
+
+@router.patch(
+    "/projects/{project_id}",
+    summary="Update a project's name",
+)
+def update_project(
+    project_id: str,
+    body: UpdateProjectRequest,
+    db: Session = Depends(get_db),
+) -> dict[str, str]:
+    """Rename a project. Returns the updated id and name."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    project.name = body.name.strip() or project.name
+    db.commit()
+    return {"id": project.id, "name": project.name}
+
+
+@router.get(
+    "/projects/{project_id}/state",
+    response_model=ProjectStateResponse,
+    summary="Get current conversation state for a project",
+)
+def get_project_state(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> ProjectStateResponse:
+    """
+    Return the message history and discovery state for a project.
+
+    Used by the frontend on page load to restore a previous session without
+    making the user re-enter the project ID. Returns an empty-messages response
+    (not 404) when the project exists but no conversation has started yet, so
+    the caller can distinguish "project not found" from "no messages yet."
+    """
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+
+    conversation = (
+        db.query(Conversation).filter(Conversation.project_id == project_id).first()
+    )
+    if conversation is None or not conversation.discovery_state:
+        empty = DiscoveryState()
+        return ProjectStateResponse(
+            project_id=project_id,
+            messages=conversation.messages if conversation else [],
+            ready_for_spec=False,
+            missing_fields=empty.missing_fields(),
+        )
+
+    state = DiscoveryState.model_validate(conversation.discovery_state)
+    return ProjectStateResponse(
+        project_id=project_id,
+        messages=conversation.messages,
+        ready_for_spec=state.is_complete(),
+        missing_fields=state.missing_fields(),
+    )
+
+
+@router.post(
+    "/projects/{project_id}/messages",
+    response_model=MessageResponse,
+    summary="Send a discovery conversation turn",
+)
+def send_message(
+    project_id: str,
+    body: MessageRequest,
+    db: Session = Depends(get_db),
+) -> MessageResponse:
+    """
+    Accept one user message in the discovery conversation and return Klever's reply.
+
+    Loads the project's existing Conversation (or creates one), calls the discovery
+    agent, then persists the updated message history and DiscoveryState.
+    """
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+
+    conversation = (
+        db.query(Conversation).filter(Conversation.project_id == project_id).first()
+    )
+    if conversation is None:
+        conversation = Conversation(project_id=project_id, messages=[], discovery_state=None)
+        db.add(conversation)
+        db.flush()  # get the id without committing
+
+    # Restore state from DB, defaulting to empty state for new conversations.
+    current_state = (
+        DiscoveryState.model_validate(conversation.discovery_state)
+        if conversation.discovery_state
+        else DiscoveryState()
+    )
+
+    # Call the discovery agent — prior history excludes the new message.
+    updated_state, reply, ready_for_spec = process_message(
+        conversation_history=conversation.messages,
+        current_state=current_state,
+        new_message=body.message,
+        uploaded_files=body.uploaded_files,
+    )
+
+    # Persist the new turn and updated state.
+    conversation.messages = [
+        *conversation.messages,
+        {"role": "user", "content": body.message},
+        {"role": "assistant", "content": reply},
+    ]
+    conversation.discovery_state = updated_state.model_dump()
+    db.commit()
+
+    return MessageResponse(
+        reply=reply,
+        conversation_id=conversation.id,
+        ready_for_spec=ready_for_spec,
+        missing_fields=updated_state.missing_fields(),
+    )
+
+
+@router.post(
+    "/projects/{project_id}/upload",
+    response_model=UploadResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Upload a file for use in the discovery conversation",
+)
+async def upload_file(
+    project_id: str,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+) -> UploadResponse:
+    """
+    Accept a multipart file upload, save it to the uploads/ directory, and return
+    the absolute path on disk. The caller then passes this path in uploaded_files
+    when calling /messages so the discovery agent can read the actual content.
+    """
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+
+    UPLOADS_DIR.mkdir(exist_ok=True)
+
+    original_name = file.filename or "upload"
+    saved_name = _unique_filename(UPLOADS_DIR, original_name)
+    saved_path = (UPLOADS_DIR / saved_name).resolve()
+
+    content = await file.read()
+    saved_path.write_bytes(content)
+
+    return UploadResponse(path=str(saved_path), original_name=original_name)
+
+
+@router.post(
+    "/projects/{project_id}/spec",
+    response_model=GenerateSpecResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Generate an AgentSpec from the discovery conversation",
+)
+def generate_spec(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> GenerateSpecResponse:
+    """
+    Convert the project's completed DiscoveryState into a validated AgentSpec and
+    persist it as a new versioned Spec record.
+
+    Returns 400 if the discovery conversation hasn't started or is incomplete.
+    """
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+
+    conversation = (
+        db.query(Conversation).filter(Conversation.project_id == project_id).first()
+    )
+    if conversation is None or not conversation.discovery_state:
+        raise HTTPException(
+            status_code=400,
+            detail="Discovery hasn't started yet. Send at least one message first.",
+        )
+
+    current_state = DiscoveryState.model_validate(conversation.discovery_state)
+    if not current_state.is_complete():
+        missing = current_state.missing_fields()
+        raise HTTPException(
+            status_code=400,
+            detail=f"Discovery isn't finished yet. Missing: {', '.join(missing)}",
+        )
+
+    agent_spec = _generate_spec(current_state)
+
+    # Auto-name the project from the problem summary (best-effort; never crashes).
+    try:
+        new_name = _generate_project_name(agent_spec.problem_summary)
+        if new_name:
+            project.name = new_name
+            db.add(project)
+    except Exception:
+        pass
+
+    existing_versions = (
+        db.query(Spec.version)
+        .filter(Spec.project_id == project_id)
+        .order_by(Spec.version.desc())
+        .first()
+    )
+    next_version = (existing_versions[0] + 1) if existing_versions else 1
+
+    spec = Spec(
+        project_id=project_id,
+        spec_data=agent_spec.model_dump(),
+        version=next_version,
+    )
+    db.add(spec)
+    db.commit()
+    db.refresh(spec)
+
+    return GenerateSpecResponse(spec_id=spec.id, spec_data=spec.spec_data)
+
+
+@router.post(
+    "/projects/{project_id}/build",
+    response_model=BuildResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Build an agent from the latest spec",
+)
+def build_agent(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> BuildResponse:
+    """
+    Run the Builder against the project's latest AgentSpec.
+
+    Builder and template dispatch are not yet wired up; returns a placeholder.
+    """
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+
+    latest_spec = (
+        db.query(Spec)
+        .filter(Spec.project_id == project_id)
+        .order_by(Spec.version.desc())
+        .first()
+    )
+    if latest_spec is None:
+        raise HTTPException(status_code=400, detail="No spec found. Generate a spec first.")
+
+    spec = AgentSpec.model_validate(latest_spec.spec_data)
+
+    try:
+        agent_config = Builder().build(spec)
+    except NotImplementedError:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Task type '{spec.task_type}' is recognised but its template is not yet "
+                "implemented. Only 'extract_fill' is currently supported."
+            ),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    agent = GeneratedAgent(
+        project_id=project_id,
+        spec_id=latest_spec.id,
+        template_id=agent_config.metadata.get("template_id", spec.task_type),
+        agent_config=agent_config.model_dump(),
+    )
+    db.add(agent)
+    project.status = "ready"
+    db.commit()
+    db.refresh(agent)
+
+    cfg = agent.agent_config
+    return BuildResponse(
+        agent_id=agent.id,
+        template_id=agent.template_id,
+        system_prompt=cfg.get("system_prompt", ""),
+        tools=cfg.get("tools", []),
+        few_shot_examples=cfg.get("few_shot_examples", []),
+        metadata=cfg.get("metadata", {}),
+    )
+
+
+@router.get(
+    "/projects/{project_id}/agent",
+    response_model=AgentConfigResponse,
+    summary="Fetch the latest generated agent config",
+)
+def get_agent(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> AgentConfigResponse:
+    """Return the most recently built agent configuration for a project."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+
+    agent = (
+        db.query(GeneratedAgent)
+        .filter(GeneratedAgent.project_id == project_id)
+        .order_by(GeneratedAgent.created_at.desc())
+        .first()
+    )
+    if agent is None:
+        raise HTTPException(status_code=404, detail="No built agent found for this project.")
+
+    cfg = agent.agent_config
+    return AgentConfigResponse(
+        agent_id=agent.id,
+        system_prompt=cfg.get("system_prompt", ""),
+        tools=cfg.get("tools", []),
+        few_shot_examples=cfg.get("few_shot_examples", []),
+        metadata=cfg.get("metadata", {}),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Run helpers
+# ---------------------------------------------------------------------------
+
+
+def _load_agent_and_spec(
+    project_id: str, db: Session
+) -> tuple[AgentConfig, AgentSpec]:
+    """Load the latest built AgentConfig and AgentSpec for a project, or raise 4xx."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+
+    agent_row = (
+        db.query(GeneratedAgent)
+        .filter(GeneratedAgent.project_id == project_id)
+        .order_by(GeneratedAgent.created_at.desc())
+        .first()
+    )
+    if agent_row is None:
+        raise HTTPException(
+            status_code=400,
+            detail="No built agent found. Build the agent first.",
+        )
+
+    spec_row = (
+        db.query(Spec)
+        .filter(Spec.project_id == project_id)
+        .order_by(Spec.version.desc())
+        .first()
+    )
+
+    config = AgentConfig.model_validate(agent_row.agent_config)
+    spec = AgentSpec.model_validate(spec_row.spec_data)
+    return config, spec
+
+
+async def _save_uploads(files: List[UploadFile]) -> list[str]:
+    """Save uploaded files to uploads/ with original names and return their absolute paths."""
+    UPLOADS_DIR.mkdir(exist_ok=True)
+    saved_paths: list[str] = []
+    for upload in files:
+        original_name = upload.filename or "upload"
+        saved_name = _unique_filename(UPLOADS_DIR, original_name)
+        saved_path = (UPLOADS_DIR / saved_name).resolve()
+        content = await upload.read()
+        saved_path.write_bytes(content)
+        saved_paths.append(str(saved_path))
+    return saved_paths
+
+
+# ---------------------------------------------------------------------------
+# POST /projects/{id}/run
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/projects/{project_id}/run",
+    summary="Run the built agent against uploaded files",
+)
+async def run_agent(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+) -> list[dict]:
+    """
+    Upload one or more files, run the project's built agent against each, and
+    return a list of FileResult objects (one per file).
+    """
+    if not files or all(f.filename == "" for f in files):
+        raise HTTPException(status_code=400, detail="No files were uploaded.")
+
+    config, spec = _load_agent_and_spec(project_id, db)
+    saved_paths = await _save_uploads(files)
+
+    sandbox = Sandbox()
+    results = []
+    async for result in sandbox.run_on_files(config, saved_paths, spec):
+        results.append(result)
+    return [r.model_dump() for r in results]
+
+
+# ---------------------------------------------------------------------------
+# POST /projects/{id}/run/csv
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/projects/{project_id}/run/csv",
+    summary="Run the built agent and return results as a CSV download",
+)
+async def run_agent_csv(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+) -> Response:
+    """
+    Same as /run but returns a downloadable CSV file instead of JSON.
+
+    Columns: Filename, [invoice fields], Review Flag, Error
+    """
+    if not files or all(f.filename == "" for f in files):
+        raise HTTPException(status_code=400, detail="No files were uploaded.")
+
+    config, spec = _load_agent_and_spec(project_id, db)
+    saved_paths = await _save_uploads(files)
+
+    sandbox = Sandbox()
+    results = []
+    async for result in sandbox.run_on_files(config, saved_paths, spec):
+        results.append(result)
+
+    # Collect all unique field keys in order of first appearance across all results.
+    # Exclude internal metadata keys that should never become CSV columns.
+    field_keys: list[str] = []
+    seen: set[str] = set()
+    for result in results:
+        for key in result.extracted_fields:
+            if key not in seen and key != "_extraction_notes" and key.lower() != "filename":
+                field_keys.append(key)
+                seen.add(key)
+
+    def _to_header(key: str) -> str:
+        return key.replace("_", " ").title()
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(
+        ["Filename"] + [_to_header(k) for k in field_keys] + ["Review Flag", "Error"]
+    )
+
+    for result in results:
+        if result.status == "error":
+            field_values = [""] * len(field_keys)
+        else:
+            field_values = [
+                str(result.extracted_fields.get(key, "")) for key in field_keys
+            ]
+        writer.writerow(
+            [result.filename]
+            + field_values
+            + [result.review_flag, result.error_message or ""]
+        )
+
+    return Response(
+        content=buf.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=klever_results.csv"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# POST /projects/{id}/run/stream
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/projects/{project_id}/run/stream",
+    summary="Run the built agent against uploaded files, streaming results via SSE",
+)
+async def run_agent_stream(
+    request: Request,
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """
+    Upload files and stream FileResult events as Server-Sent Events.
+
+    Each event is: data: {FileResult JSON}\\n\\n
+    Final event: data: {"event": "done", "total": N, "ok": X, "review": Y, "error": Z}\\n\\n
+    """
+    if not files or all(f.filename == "" for f in files):
+        raise HTTPException(status_code=400, detail="No files were uploaded.")
+
+    # Validate before starting stream so HTTP 4xx can still be returned.
+    config, spec = _load_agent_and_spec(project_id, db)
+    saved_paths = await _save_uploads(files)
+    total = len(saved_paths)
+    concurrency_limit = getattr(request.app.state, "concurrency_limit", _CONCURRENCY_LIMIT)
+
+    async def _generate():
+        sandbox = Sandbox()
+        ok = review = error_count = 0
+        async for result in sandbox.run_on_files(
+            config, saved_paths, spec, concurrency_limit=concurrency_limit
+        ):
+            if result.status == "ok":
+                ok += 1
+            elif result.status.startswith("review"):
+                review += 1
+            else:
+                error_count += 1
+            yield f"data: {result.model_dump_json()}\n\n".encode()
+
+        done = json.dumps(
+            {"event": "done", "total": total, "ok": ok, "review": review, "error": error_count}
+        )
+        yield f"data: {done}\n\n".encode()
+
+    return StreamingResponse(
+        _generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
