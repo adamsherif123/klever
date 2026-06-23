@@ -1,0 +1,47 @@
+BOARD MEETING MINUTES
+Falconer Group Holdings plc
+Date: Thursday 19 March 2026, 14:00–16:30 GMT
+Location: Boardroom 3A, 88 Bishopsgate, London EC2N 4AG (and video link)
+
+ATTENDEES
+Present: Sir David Falconer (Chair), Priya Nair (CEO), Marcus Webb (CFO), Dr Yuki Tanaka (CTO), Lucinda Osei (NED, Chair of Audit Committee), Rory McMahon (NED), Josephine Larke (Company Secretary)
+Apologies: Helena Strauss (NED) — medical leave
+
+AGENDA
+
+1. APPROVAL OF PREVIOUS MINUTES
+The minutes of the Board meeting held on 18 February 2026 were reviewed and approved without amendment. Proposed by Webb, seconded by Osei.
+
+2. CEO UPDATE
+Nair reported that Q1 trading is tracking 4% ahead of budget, driven by stronger-than-expected performance in the Continental European segment. Headcount is at 412 FTE, within the approved range. She flagged that two senior hires in product management remain open and asked the Board to note the risk of delayed product launches if not filled by end of April.
+
+Decision: The Board authorised HR to engage an executive search firm (budget not to exceed £35,000) to accelerate the two product management hires. Nair to lead.
+
+3. FINANCIAL REVIEW — Q1 2026
+Webb presented the Q1 management accounts. Revenue of £18.4m was £0.7m ahead of budget. EBITDA margin of 22.3% was 1.1 points above target, primarily due to lower-than-planned travel and events expenditure. Cash position of £9.2m as at 31 March is above the minimum liquidity covenant of £6.0m.
+
+Webb noted that the auditors have flagged two items for the upcoming year-end audit: (a) the accounting treatment for the deferred revenue balance related to the Solaris contract, and (b) whether certain capitalised development costs meet the criteria under IAS 38. He will provide a written response to both points before 15 April.
+
+Action: Webb to provide written response to auditors' queries by 15 April 2026.
+
+4. TECHNOLOGY STRATEGY — AI INVESTMENT PROPOSAL
+Tanaka presented a proposal to invest £1.2m over 18 months in building an internal AI capability, including two ML engineers, GPU compute, and tooling licences. She argued the investment is necessary to maintain competitive positioning and reduce dependence on third-party AI providers.
+
+Discussion: McMahon questioned the ROI timeline. Tanaka acknowledged it was 30+ months before measurable revenue impact but noted the strategic risk of delay. Osei requested a revised proposal with clearer success metrics and a phased investment option before the Board commits.
+
+Decision: Board approved an initial allocation of £200,000 for an 8-week proof-of-concept phase. Tanaka to present findings and revised full proposal at the May Board meeting.
+Action: Tanaka to present revised AI investment proposal at May Board meeting (date TBC).
+
+5. GOVERNANCE — BOARD COMPOSITION REVIEW
+Strauss's NED term expires 30 June 2026. Larke confirmed the Nomination Committee has begun a search for a replacement with digital and international retail experience. A shortlist is expected by 1 May. Falconer asked that the search also consider candidates with a sustainability background given the Group's upcoming ESG reporting obligations.
+
+Action: Nomination Committee to include ESG expertise as a selection criterion. Larke to update the brief.
+
+6. ANY OTHER BUSINESS
+McMahon raised the question of directors' and officers' (D&O) insurance renewal, due 1 May. Larke confirmed the Audit Committee will review the current policy and coverage levels at its meeting on 8 April.
+
+NEXT MEETING
+The next scheduled Board meeting is 21 May 2026 at 14:00. Larke to circulate agenda papers at least five business days in advance.
+
+Meeting closed: 16:28
+Minutes prepared by: Josephine Larke, Company Secretary

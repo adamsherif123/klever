@@ -1,0 +1,71 @@
+SALES CALL TRANSCRIPT
+Date: 18 June 2026
+Rep: Marcus Webb (Account Executive, Veloflow CRM)
+Prospect: Diana Chen (VP of Operations, Brightstone Retail Group)
+Duration: 34 minutes
+
+---
+
+MARCUS: Thanks for making the time, Diana. I know you're busy, so I'll keep it focused.
+Last time we spoke you mentioned you were evaluating a few platforms — where does that
+stand right now?
+
+DIANA: We're still looking. We've narrowed it down to you and two others. The challenge
+is that our board needs to sign off on anything over £50k, so this isn't a fast decision.
+
+MARCUS: Understood. Can I ask what's driving the timeline?
+
+DIANA: We want to have something in place before Q4. Our current system falls over every
+time we have a peak period and we can't keep patching it.
+
+MARCUS: That makes sense. Can I ask about the three things that matter most to you in
+making this decision?
+
+DIANA: Sure. First, price — your quote came in at £68,000 for the first year, which is
+more than we budgeted for. Second, we're worried about how long it takes to migrate off
+our existing platform — our IT team is already stretched. And third, like I said, anything
+this size needs board approval and our next board meeting isn't until August.
+
+MARCUS: Let me take those in order. On price — the £68k covers the full implementation,
+training, and first year of support. If you split that across 24 months instead of taking
+the annual contract, the monthly figure comes to £2,400, which is well within most
+operational budgets and might not need board approval at all. Would that change the
+commercial conversation?
+
+DIANA: Possibly. I'd need to check with finance. That's actually quite helpful.
+
+MARCUS: On the board approval piece — we can absolutely work around an August timeline.
+We've done conditional sign-offs before where the technical evaluation completes first and
+the commercial sign-off follows. I can send you a one-page summary document specifically
+formatted for board presentations that other customers have found useful.
+
+DIANA: Yes, send that over.
+
+MARCUS: I will. On the migration concern — I want to be straightforward with you.
+Migration from your current platform will take time. Our average for a business your
+size is eight to twelve weeks. I don't want to oversell that. It's manageable, but it
+does require IT resource commitment on your side.
+
+DIANA: That's my biggest worry honestly. Eight to twelve weeks is a long time when my
+IT team is already working at capacity. What support do you provide?
+
+MARCUS: We assign a dedicated implementation manager and provide a migration toolkit,
+but realistically your team will need to own the data mapping and sign-off stages.
+I'll be honest — this is the one area where I'd recommend you speak to two or three
+of our existing customers who've been through it. I can arrange reference calls if
+that would help.
+
+DIANA: That would be very useful actually. Can you set those up?
+
+MARCUS: Absolutely. I'll get two or three references over to you by end of week.
+
+DIANA: OK. I think the price conversation was helpful, and the board summary is useful.
+The migration piece is still the thing I'm most uncertain about. Let's stay in touch.
+
+MARCUS: Agreed. I'll send the reference contacts, the board summary, and the monthly
+pricing breakdown today. Let's pencil in a follow-up for two weeks' time?
+
+DIANA: Works for me. Let's do it.
+
+---
+END OF TRANSCRIPT

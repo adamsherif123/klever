@@ -837,7 +837,8 @@ class TestBuildEndpoint:
 
     def test_400_for_unimplemented_task_type(self, test_client, test_db_session):
         proj = test_client.post("/api/v1/projects", json={"name": "P"}).json()
-        _inject_spec(test_db_session, proj["id"], task_type="summarize")
+        # multistep_workflow is still a stub that raises NotImplementedError
+        _inject_spec(test_db_session, proj["id"], task_type="multistep_workflow")
 
         resp = test_client.post(f"/api/v1/projects/{proj['id']}/build")
 

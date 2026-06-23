@@ -1,0 +1,38 @@
+SUPPLIER INVOICE FOR AUDIT
+Supplier: Apex Office Supplies Ltd
+Invoice Number: INV-2026-0892
+Invoice Date: 10 June 2026
+Due Date: 10 July 2026
+Billed To: Stratton & Partners LLP
+
+LINE ITEMS
+
+  1. A4 80gsm Copy Paper (box of 5 reams)           Qty: 20    Unit Price: £8.50    Total: £170.00
+  2. Staedtler Ballpoint Pens (box of 50)            Qty: 8     Unit Price: £14.00   Total: £112.00
+  3. Lever Arch Files A4 (pack of 10)               Qty: 15    Unit Price: £22.50   Total: £337.50
+  4. HP 85A Toner Cartridge                         Qty: 6     Unit Price: £67.00   Total: £402.00
+  5. Whiteboard Markers Assorted (pack of 12)        Qty: 10    Unit Price: £9.75    Total: £97.50
+
+Subtotal: £1,119.00
+VAT (20%): £223.80
+INVOICE TOTAL: £1,342.80
+
+Payment Terms: 30 days net. BACS to: Apex Office Supplies Ltd, Sort Code 40-12-34,
+Account 00129876.
+
+---
+
+AGREED PRICE LIST — Stratton & Partners LLP Framework Contract (valid to 31 Dec 2026)
+Reference: CONTRACT-APEX-2025-14
+
+  A4 80gsm Copy Paper (box of 5 reams):            £7.20 per box
+  Staedtler Ballpoint Pens (box of 50):            £14.00 per box
+  Lever Arch Files A4 (pack of 10):               £22.50 per pack
+  HP 85A Toner Cartridge:                         £58.00 per unit
+  Whiteboard Markers Assorted (pack of 12):        £11.50 per pack
+
+---
+
+AUDITOR NOTE: Check each invoiced unit price against the agreed framework price. Flag any
+line item where the invoiced price exceeds the agreed price. Calculate the total overcharge
+across all flagged items.

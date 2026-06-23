@@ -9,8 +9,9 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from api.main import app
+from api.routes import _file_type_label
 from storage.db import get_db
-from storage.models import Base, GeneratedAgent, Project, Spec
+from storage.models import Base, GeneratedAgent, Project, RunHistory, Spec
 
 
 # ---------------------------------------------------------------------------
@@ -216,24 +217,202 @@ class TestUploadFilenames:
         # The original_name field is always the unchanged original
         assert data["original_name"] == "invoice_march.pdf"
 
-    def test_upload_deduplicates_same_filename(self, test_client, test_db_session):
+    def test_upload_overwrites_same_filename(self, test_client, test_db_session):
         proj = test_client.post("/api/v1/projects", json={"name": "P"}).json()
 
         resp1 = test_client.post(
             f"/api/v1/projects/{proj['id']}/upload",
-            files=[("file", ("klever_dup_test.pdf", b"first", "application/pdf"))],
+            files=[("file", ("klever_dup_test.pdf", b"first upload", "application/pdf"))],
         )
         resp2 = test_client.post(
             f"/api/v1/projects/{proj['id']}/upload",
-            files=[("file", ("klever_dup_test.pdf", b"second", "application/pdf"))],
+            files=[("file", ("klever_dup_test.pdf", b"second upload", "application/pdf"))],
         )
 
         assert resp1.status_code == 201
         assert resp2.status_code == 201
         path1 = resp1.json()["path"]
         path2 = resp2.json()["path"]
-        # Files must not overwrite each other
-        assert path1 != path2
-        # Both paths preserve the original stem
-        assert "klever_dup_test" in path1
-        assert "klever_dup_test" in path2
+
+        # Overwrite: same path, no _1 suffix
+        assert path1 == path2
+        assert "_1" not in path2
+
+        # The file on disk contains the second upload's content
+        from pathlib import Path as _Path
+        assert _Path(path2).read_bytes() == b"second upload"
+
+
+# ---------------------------------------------------------------------------
+# GET /projects/{id}/agent/summary
+# ---------------------------------------------------------------------------
+
+_RICH_SPEC_DATA = {
+    "schema_version": "1.0",
+    "task_type": "classify_route",
+    "problem_summary": "Classify support tickets to the correct team.",
+    "inputs": [
+        {"name": "ticket", "file_type": "text/plain", "description": "Support ticket"},
+        {"name": "attachment", "file_type": "application/pdf", "description": "Attachment"},
+    ],
+    "outputs": [
+        {"name": "result", "file_type": "application/json",
+         "description": "Category and confidence score"},
+    ],
+    "decision_logic": [
+        "Read the ticket subject and body.",
+        "Identify the product area mentioned.",
+        "Assign to the matching team queue.",
+    ],
+    "tools_required": [],
+    "edge_cases": [],
+    "success_criteria": [],
+    "test_cases": [],
+    "expected_output_fields": [],
+}
+
+_RICH_AGENT_CONFIG = {
+    "system_prompt": "You are a classifier.",
+    "tools": [{"name": "ticket_lookup", "description": "Look up ticket"}],
+    "few_shot_examples": [],
+    "metadata": {"template_id": "classify_route"},
+}
+
+
+def _setup_rich_project(test_client, test_db_session) -> str:
+    proj = test_client.post("/api/v1/projects", json={"name": "Support Ticket Classifier"}).json()
+    project_id = proj["id"]
+
+    spec_row = Spec(project_id=project_id, spec_data=_RICH_SPEC_DATA, version=1)
+    test_db_session.add(spec_row)
+    test_db_session.flush()
+
+    agent_row = GeneratedAgent(
+        project_id=project_id,
+        spec_id=spec_row.id,
+        template_id="classify_route",
+        agent_config=_RICH_AGENT_CONFIG,
+    )
+    test_db_session.add(agent_row)
+    test_db_session.commit()
+    return project_id
+
+
+class TestAgentSummary:
+    def test_404_when_no_agent_exists(self, test_client, test_db_session):
+        proj = test_client.post("/api/v1/projects", json={"name": "Empty"}).json()
+        resp = test_client.get(f"/api/v1/projects/{proj['id']}/agent/summary")
+        assert resp.status_code == 404
+
+    def test_returns_correct_shape_and_values(self, test_client, test_db_session):
+        project_id = _setup_rich_project(test_client, test_db_session)
+
+        resp = test_client.get(f"/api/v1/projects/{project_id}/agent/summary")
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["agent_name"] == "Support Ticket Classifier"
+        assert data["task_type"] == "classify_route"
+        assert data["template_id"] == "classify_route"
+        assert "Classify support tickets" in data["problem_summary"]
+        assert "Text file" in data["input_types"]
+        assert "PDF" in data["input_types"]
+        assert data["output_description"] == "Category and confidence score"
+        assert len(data["decision_logic"]) == 3
+        assert data["tools"] == ["ticket_lookup"]
+        assert data["total_runs"] == 0
+        assert data["total_files_processed"] == 0
+        assert data["last_run_at"] is None
+        assert data["ok_rate"] is None
+
+    def test_total_runs_and_files_processed(self, test_client, test_db_session):
+        project_id = _setup_rich_project(test_client, test_db_session)
+
+        for i in range(3):
+            test_db_session.add(RunHistory(
+                project_id=project_id,
+                file_count=10, ok_count=8, review_count=1, error_count=1,
+                results=[], duration_seconds=5.0,
+            ))
+        test_db_session.commit()
+
+        data = test_client.get(f"/api/v1/projects/{project_id}/agent/summary").json()
+
+        assert data["total_runs"] == 3
+        assert data["total_files_processed"] == 30
+        assert data["last_run_at"] is not None
+
+    def test_ok_rate_across_multiple_runs(self, test_client, test_db_session):
+        project_id = _setup_rich_project(test_client, test_db_session)
+
+        # Run 1: 4/10 ok, Run 2: 6/10 ok → 10/20 = 0.5
+        test_db_session.add(RunHistory(
+            project_id=project_id,
+            file_count=10, ok_count=4, review_count=3, error_count=3,
+            results=[], duration_seconds=5.0,
+        ))
+        test_db_session.add(RunHistory(
+            project_id=project_id,
+            file_count=10, ok_count=6, review_count=2, error_count=2,
+            results=[], duration_seconds=5.0,
+        ))
+        test_db_session.commit()
+
+        data = test_client.get(f"/api/v1/projects/{project_id}/agent/summary").json()
+
+        assert data["ok_rate"] == 0.5
+
+    def test_ok_rate_is_none_when_no_files_processed(self, test_client, test_db_session):
+        project_id = _setup_rich_project(test_client, test_db_session)
+
+        data = test_client.get(f"/api/v1/projects/{project_id}/agent/summary").json()
+
+        assert data["ok_rate"] is None
+
+    def test_last_run_at_reflects_most_recent_run(self, test_client, test_db_session):
+        from datetime import datetime, timedelta, timezone
+        project_id = _setup_rich_project(test_client, test_db_session)
+
+        old = datetime.now(timezone.utc) - timedelta(days=2)
+        new = datetime.now(timezone.utc) - timedelta(hours=1)
+
+        test_db_session.add(RunHistory(
+            project_id=project_id, file_count=1, ok_count=1,
+            review_count=0, error_count=0, results=[], duration_seconds=1.0,
+            created_at=old,
+        ))
+        test_db_session.add(RunHistory(
+            project_id=project_id, file_count=2, ok_count=2,
+            review_count=0, error_count=0, results=[], duration_seconds=2.0,
+            created_at=new,
+        ))
+        test_db_session.commit()
+
+        data = test_client.get(f"/api/v1/projects/{project_id}/agent/summary").json()
+
+        # last_run_at should be the more recent run (not the old one)
+        last = datetime.fromisoformat(data["last_run_at"])
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=timezone.utc)
+        new_utc = new.astimezone(timezone.utc)
+        diff = abs((last - new_utc).total_seconds())
+        assert diff < 5  # within 5 seconds
+
+
+class TestFileTypeLabel:
+    def test_known_mime_types_map_to_readable_labels(self):
+        assert _file_type_label("application/pdf") == "PDF"
+        assert _file_type_label("text/plain") == "Text file"
+        assert _file_type_label("text/csv") == "CSV"
+        assert _file_type_label("application/json") == "JSON"
+        assert _file_type_label("image/png") == "PNG image"
+        assert _file_type_label("image/jpeg") == "JPEG image"
+        assert _file_type_label("any") == "Any file"
+
+    def test_unknown_type_returned_unchanged(self):
+        assert _file_type_label("application/vnd.ms-excel") == "application/vnd.ms-excel"
+        assert _file_type_label("custom/type") == "custom/type"
+
+    def test_case_insensitive(self):
+        assert _file_type_label("Application/PDF") == "PDF"
+        assert _file_type_label("TEXT/PLAIN") == "Text file"

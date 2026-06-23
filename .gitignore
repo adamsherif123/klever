@@ -16,6 +16,10 @@ uploads/
 .env
 .env.*
 
+# Google OAuth credentials (never commit)
+google_credentials.json
+google_token.json
+
 # IDE
 .vscode/
 .idea/

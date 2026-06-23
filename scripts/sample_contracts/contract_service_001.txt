@@ -1,0 +1,61 @@
+FREELANCE SERVICE AGREEMENT
+
+This Service Agreement ("Agreement") is made on 5 January 2026 between:
+
+Client: Foxhaven Digital Ltd, 18 Elder Street, London E1 6BT ("the Client")
+Contractor: Selena Marchetti, 7 Rowan Close, Edinburgh EH10 4PW, operating as Marchetti UX Studio ("the Contractor")
+
+1. SCOPE OF WORK
+
+The Contractor agrees to provide UX design and research services for the Client's mobile application redesign project ("the Project"). The specific deliverables are:
+
+- User research report (qualitative interviews with 8 participants, synthesised findings)
+- Current-state journey maps (3 key user flows)
+- Wireframes for 14 core screens (low and high fidelity)
+- Interactive prototype (Figma, click-through)
+- Design handoff documentation for development team
+
+All deliverables will be produced in accordance with the project brief dated 22 December 2025, incorporated by reference.
+
+2. TIMELINE
+
+The project will commence on 12 January 2026. A detailed milestone schedule is attached as Schedule A. The final deliverable (design handoff documentation) is due no later than 31 March 2026. Time is not of the essence, however the Client will not be liable for delays caused by the Client's failure to provide required assets or feedback within five business days of request.
+
+3. FEES AND PAYMENT
+
+The total fixed fee for the Project is £22,400 (exclusive of VAT). Payments are structured as follows:
+
+- 30% (£6,720) due upon signing this Agreement
+- 40% (£8,960) due upon delivery of wireframes (Milestone 2)
+- 30% (£6,720) due upon delivery of final handoff documentation
+
+All invoices are payable within 14 days of receipt. Late payments accrue interest at a rate of 2% per month from the due date. The Contractor reserves the right to suspend work if any invoice remains outstanding for more than 28 days.
+
+4. INTELLECTUAL PROPERTY
+
+Upon receipt of full payment, the Client will own all intellectual property rights in the deliverables produced under this Agreement, including the right to modify, reproduce, and commercialise them. The Contractor retains the right to display images of the deliverables in their professional portfolio with the Client's prior written consent, which will not be unreasonably withheld.
+
+Prior to full payment, the Contractor retains all rights in work product and grants the Client a limited licence to review only.
+
+5. REVISIONS
+
+Each milestone includes two rounds of revisions at no additional cost. Additional revisions beyond this allowance will be billed at the Contractor's day rate of £750 per day. Any revision requests must be submitted in writing within five business days of delivery.
+
+6. CONFIDENTIALITY
+
+Both parties agree to keep confidential all information about the other party's business that is not publicly available. This obligation applies during the term of this Agreement and for two years following its conclusion.
+
+7. INDEPENDENT CONTRACTOR STATUS
+
+The Contractor is an independent contractor, not an employee of the Client. The Contractor is responsible for their own taxes and national insurance contributions. Nothing in this Agreement creates a partnership, agency, or joint venture between the parties.
+
+8. LIMITATION OF LIABILITY
+
+The Contractor's total liability for any claim arising from this Agreement shall not exceed the total fees paid under this Agreement. Neither party shall be liable for indirect, consequential, or loss-of-profits damages.
+
+9. TERMINATION
+
+Either party may terminate this Agreement with 14 days' written notice. If terminated by the Client before completion, the Client will pay for all work completed to date pro-rated against milestones. Deliverables already completed remain the Contractor's property until payment is received.
+
+Signed by Foxhaven Digital Ltd: ___________________  Date: _______________
+Signed by Selena Marchetti: ___________________  Date: _______________

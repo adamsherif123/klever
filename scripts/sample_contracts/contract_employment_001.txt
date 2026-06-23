@@ -1,0 +1,50 @@
+EMPLOYMENT AGREEMENT
+
+This Employment Agreement ("Agreement") is entered into as of 1 March 2026, between Meridian Analytics Ltd, a company incorporated in England and Wales with registered number 09341872 ("the Company"), and James R. Holloway of 14 Cavendish Road, Bristol BS6 7AL ("the Employee").
+
+1. POSITION AND DUTIES
+
+The Company agrees to employ the Employee in the role of Senior Data Engineer. The Employee will report directly to the Head of Engineering and will be responsible for designing, building, and maintaining data pipelines, collaborating with product and analytics teams, and contributing to infrastructure documentation.
+
+The Employee agrees to devote their full working time and attention to the performance of their duties and to act in the best interests of the Company at all times.
+
+2. COMMENCEMENT DATE
+
+Employment will commence on 15 March 2026. The first three months of employment constitute a probationary period during which either party may terminate the Agreement with one week's written notice.
+
+3. REMUNERATION
+
+The Employee will receive a gross annual salary of £68,500, payable monthly in arrears on the last working day of each calendar month by bank transfer. The Company will review the Employee's salary annually in April.
+
+In addition, the Employee is eligible for a discretionary annual bonus of up to 10% of base salary, subject to individual and company performance targets set by the Board.
+
+4. WORKING HOURS AND LOCATION
+
+Standard working hours are 9:00am to 5:30pm, Monday to Friday, with one hour unpaid lunch break. The Employee is expected to work primarily from the Company's Bristol office at 22 Temple Way, Bristol BS1 6JX. A hybrid arrangement allowing up to two days per week of remote work may be agreed in writing with the Employee's line manager.
+
+5. ANNUAL LEAVE
+
+The Employee is entitled to 25 days of paid annual leave per year in addition to public holidays. Leave must be taken in the calendar year in which it accrues; unused leave may be carried forward only with prior written approval from HR.
+
+6. NOTICE PERIOD
+
+After the probationary period, either party must give a minimum of three months' written notice to terminate this Agreement. The Company reserves the right to make a payment in lieu of notice.
+
+7. CONFIDENTIALITY
+
+During and after employment, the Employee must not disclose to any third party, or use for any purpose other than the Company's benefit, any confidential information belonging to the Company, including but not limited to client data, proprietary algorithms, business strategies, and financial information. This obligation survives termination indefinitely.
+
+8. INTELLECTUAL PROPERTY
+
+All work product, inventions, software, or other intellectual property created by the Employee in the course of their employment belongs exclusively to the Company. The Employee agrees to execute any documents necessary to formalise this assignment.
+
+9. RESTRICTIVE COVENANTS
+
+For a period of six months following termination, the Employee agrees not to solicit or approach any client or prospective client of the Company with whom the Employee had material dealings in the 12 months prior to termination. This restriction is limited to activities directly competitive with the Company's data engineering services.
+
+10. GOVERNING LAW
+
+This Agreement is governed by the laws of England and Wales. Any disputes shall be subject to the exclusive jurisdiction of the English courts.
+
+Signed by James R. Holloway: ___________________  Date: _______________
+Signed on behalf of Meridian Analytics Ltd: ___________________  Date: _______________

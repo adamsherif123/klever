@@ -23,6 +23,7 @@ from core.sandbox import (
     Sandbox,
     _check_arithmetic,
     _check_missing_fields,
+    _flatten_nested_dicts,
     _parse_expected_fields,
     _parse_json_response,
 )
@@ -168,6 +169,74 @@ class TestParseJsonResponse:
 
     def test_returns_none_for_list_response(self):
         assert _parse_json_response("[1, 2, 3]") is None
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: _flatten_nested_dicts
+# ---------------------------------------------------------------------------
+
+
+class TestFlattenNestedDicts:
+    def test_flat_dict_unchanged(self):
+        data = {"vendor": "Acme", "total": "100"}
+        assert _flatten_nested_dicts(data) == data
+
+    def test_nested_dict_hoisted(self):
+        data = {"csv_row": {"Title": "Research Paper", "Findings": "Key insights"}}
+        result = _flatten_nested_dicts(data)
+        assert "csv_row" not in result
+        assert result["Title"] == "Research Paper"
+        assert result["Findings"] == "Key insights"
+
+    def test_top_level_key_wins_on_conflict(self):
+        data = {"Title": "Top Level", "csv_row": {"Title": "Nested", "Extra": "value"}}
+        result = _flatten_nested_dicts(data)
+        assert result["Title"] == "Top Level"
+        assert result["Extra"] == "value"
+        assert "csv_row" not in result
+
+    def test_multiple_nested_dicts_all_hoisted(self):
+        data = {"outer": {"a": 1}, "other": {"b": 2}, "flat": "x"}
+        result = _flatten_nested_dicts(data)
+        assert result == {"a": 1, "b": 2, "flat": "x"}
+
+    def test_empty_dict_returns_empty(self):
+        assert _flatten_nested_dicts({}) == {}
+
+    def test_list_values_preserved_unchanged(self):
+        data = {"tags": ["a", "b", "c"], "name": "doc"}
+        result = _flatten_nested_dicts(data)
+        assert result["tags"] == ["a", "b", "c"]
+        assert result["name"] == "doc"
+
+    def test_underscore_keys_preserved_at_top_level(self):
+        data = {
+            "_steps": [{"step": 1, "result": "done"}],
+            "_workflow_complete": True,
+            "_notes": "all good",
+        }
+        result = _flatten_nested_dicts(data)
+        assert result["_steps"] == [{"step": 1, "result": "done"}]
+        assert result["_workflow_complete"] is True
+        assert result["_notes"] == "all good"
+
+    def test_nested_dict_flattened_but_steps_list_preserved(self):
+        data = {
+            "metadata": {"vendor": "Acme", "region": "EU"},
+            "_steps": [{"step": 1, "result": "extracted"}, {"step": 2, "result": "scored"}],
+            "_workflow_complete": True,
+        }
+        result = _flatten_nested_dicts(data)
+        # nested dict is hoisted
+        assert "metadata" not in result
+        assert result["vendor"] == "Acme"
+        assert result["region"] == "EU"
+        # _steps list is untouched
+        assert result["_steps"] == [
+            {"step": 1, "result": "extracted"},
+            {"step": 2, "result": "scored"},
+        ]
+        assert result["_workflow_complete"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -445,6 +514,96 @@ class TestRunOnFiles:
         assert messages[0]["content"] == "Sample invoice."
         assert messages[1]["role"] == "assistant"
         assert messages[1]["content"] == '{"vendor": "Demo"}'
+
+    def test_fence_wrapped_response_parsed_as_ok(self, tmp_path):
+        txt = tmp_path / "doc.txt"
+        txt.write_text("Document content.")
+
+        payload = {"summary": "Good doc", "key_points": "Point 1"}
+        response = f"```json\n{json.dumps(payload)}\n```"
+        async_client = _mock_async_claude(response)
+        sandbox = Sandbox(_async_client=async_client)
+
+        results = asyncio.run(
+            _collect(sandbox.run_on_files(_minimal_config(), [str(txt)], _minimal_spec()))
+        )
+        r = results[0]
+
+        assert r.status == "ok"
+        assert r.extracted_fields == payload
+
+    def test_preamble_text_response_extracted_correctly(self, tmp_path):
+        txt = tmp_path / "doc.txt"
+        txt.write_text("Document content.")
+
+        payload = {"summary": "Extracted data", "total": "100"}
+        response = f"Here is the extracted data:\n\n{json.dumps(payload)}"
+        async_client = _mock_async_claude(response)
+        sandbox = Sandbox(_async_client=async_client)
+
+        results = asyncio.run(
+            _collect(sandbox.run_on_files(_minimal_config(), [str(txt)], _minimal_spec()))
+        )
+        r = results[0]
+
+        assert r.status == "ok"
+        assert r.extracted_fields == payload
+
+    def test_unparseable_response_has_descriptive_error_message(self, tmp_path):
+        txt = tmp_path / "doc.txt"
+        txt.write_text("Document content.")
+
+        async_client = _mock_async_claude("I cannot process this document.")
+        sandbox = Sandbox(_async_client=async_client)
+
+        results = asyncio.run(
+            _collect(sandbox.run_on_files(_minimal_config(), [str(txt)], _minimal_spec()))
+        )
+        r = results[0]
+
+        assert r.status == "error"
+        assert r.review_flag == FLAG_ERROR
+        assert r.error_message is not None
+        assert "direct parse" in r.error_message
+        assert "markdown fence" in r.error_message
+        assert "I cannot process" in r.error_message
+
+    def test_nested_csv_row_field_is_flattened(self, tmp_path):
+        txt = tmp_path / "doc.txt"
+        txt.write_text("Document content.")
+
+        payload = {"csv_row": {"Title": "Research Paper", "Findings": "Key insights"}}
+        async_client = _mock_async_claude(json.dumps(payload))
+        sandbox = Sandbox(_async_client=async_client)
+
+        results = asyncio.run(
+            _collect(sandbox.run_on_files(_minimal_config(), [str(txt)], _minimal_spec()))
+        )
+        r = results[0]
+
+        assert "csv_row" not in r.extracted_fields
+        assert r.extracted_fields.get("Title") == "Research Paper"
+        assert r.extracted_fields.get("Findings") == "Key insights"
+
+    def test_nested_dict_conflict_top_level_wins(self, tmp_path):
+        txt = tmp_path / "doc.txt"
+        txt.write_text("Document content.")
+
+        payload = {
+            "Title": "Top Level Title",
+            "csv_row": {"Title": "Nested Title", "Extra": "value"},
+        }
+        async_client = _mock_async_claude(json.dumps(payload))
+        sandbox = Sandbox(_async_client=async_client)
+
+        results = asyncio.run(
+            _collect(sandbox.run_on_files(_minimal_config(), [str(txt)], _minimal_spec()))
+        )
+        r = results[0]
+
+        assert "csv_row" not in r.extracted_fields
+        assert r.extracted_fields.get("Title") == "Top Level Title"
+        assert r.extracted_fields.get("Extra") == "value"
 
 
 # ---------------------------------------------------------------------------

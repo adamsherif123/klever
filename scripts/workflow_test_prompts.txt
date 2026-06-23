@@ -1,0 +1,69 @@
+# Klever Multistep Workflow — Browser Test Prompts
+# Copy-paste each prompt into Klever's Discovery chat to test the multistep_workflow template.
+# Expected follow-up answers are provided beneath each prompt.
+
+# ==============================================================================
+# PROMPT 1 — Job Application Screening
+# Sample files: job_application_001.txt, job_application_002.txt
+# ==============================================================================
+
+We receive job applications as text files and someone manually reads each one,
+scores the candidate against our criteria, and writes a personalised response
+email. This takes hours when we have many applications. I want an agent that
+reads each application, scores the candidate, and drafts a response email we
+can review and send.
+
+# --- Expected follow-up answers ---
+# Q: What criteria do you score against?
+# A: Minimum 5 years marketing experience, B2B SaaS background preferred,
+#    must have led a team, salary expectation under £80k
+
+# Q: What response types do you send?
+# A: If strong match: warm email inviting to interview. If partial match:
+#    holding email asking for more info. If poor match: polite rejection
+
+# Q: What output format do you need?
+# A: CSV with candidate name, score out of 10, match level
+#    (Strong/Partial/Poor), and the draft email text
+
+
+# ==============================================================================
+# PROMPT 2 — Customer Complaint Triage
+# Sample files: complaint_001.txt, complaint_002.txt
+# ==============================================================================
+
+We receive formal complaint letters and need to triage them by severity,
+understand what resolution is needed, and draft an appropriate response.
+Right now this is done manually and takes too long. I want an agent that
+reads each complaint, assesses its severity, and drafts a professional
+response.
+
+# --- Expected follow-up answers ---
+# Q: How do you define severity levels?
+# A: High: financial damage claimed or legal threat.
+#    Medium: service failure, no financial claim.
+#    Low: general dissatisfaction, no specific incident
+
+# Q: What output do you need?
+# A: CSV with complaint summary, severity level, recommended resolution,
+#    and draft response letter
+
+
+# ==============================================================================
+# PROMPT 3 — Sales Call Follow-Up
+# Sample files: sales_transcript_001.txt
+# ==============================================================================
+
+After every sales call, our reps write up a summary manually. I want an agent
+that reads the call transcript, extracts the key objections the prospect raised,
+assesses how well our rep handled each one, and drafts a follow-up email that
+addresses any objections that weren't handled well.
+
+# --- Expected follow-up answers ---
+# Q: What counts as a poorly handled objection?
+# A: If the rep didn't give a specific answer, deflected, or said they'd
+#    follow up but didn't
+
+# Q: What output do you need?
+# A: CSV with objections listed, handling score per objection
+#    (Good/Weak/Missed), and the full draft follow-up email

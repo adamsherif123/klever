@@ -1,0 +1,41 @@
+RESEARCH SUMMARY
+Topic: The Effect of Asynchronous Communication Norms on Knowledge Worker Productivity
+Prepared by: Dr Kiran Mehta, Behavioural Economics Research Unit
+Date: February 2026
+
+EXECUTIVE SUMMARY
+
+This report presents findings from a 12-week mixed-methods study examining how explicit asynchronous communication policies affect individual productivity, cognitive load, and job satisfaction among knowledge workers. The study was conducted across four mid-sized technology firms (150–400 employees each) in the UK and Germany, with a combined participant pool of 312 workers across engineering, product, and operations functions.
+
+BACKGROUND AND MOTIVATION
+
+Organisations have increasingly adopted remote and hybrid working models, yet communication norms have largely remained anchored to synchronous defaults inherited from office environments. Persistent meeting loads and always-on messaging expectations are associated with fragmented attention, reduced deep-work capacity, and elevated burnout indicators. Despite growing industry commentary, rigorous empirical evidence on the productivity effects of formalised asynchronous norms — as opposed to ad hoc individual practices — remains limited.
+
+METHODOLOGY
+
+The study used a quasi-experimental design. Two firms ("treatment group") introduced a structured async-first policy during weeks 5–12 of the observation period. The policy required: (a) default to written communication over synchronous meetings for decisions not requiring real-time coordination; (b) explicit response time expectations (4-hour windows during core hours); and (c) meeting-free blocks of at least 3 hours on three days per week. Two firms ("control group") continued their existing practices.
+
+Quantitative data: weekly self-reported deep-work hours, task completion rates against sprint goals, and organisational health survey scores (OHS) administered at weeks 1, 6, and 12.
+
+Qualitative data: semi-structured interviews with 48 purposively sampled participants at weeks 4 and 12, analysed using thematic analysis.
+
+FINDINGS
+
+Productivity measures: Treatment-group participants reported a mean increase of 2.3 hours of uninterrupted deep work per week by week 12 (from a baseline of 8.4 hours). Sprint goal completion rates improved by 11 percentage points in engineering teams. Control-group metrics were stable throughout.
+
+Cognitive load: OHS cognitive overload subscale scores decreased by 18% in the treatment group versus 3% in the control group.
+
+Job satisfaction: Positive sentiment around autonomy and trust increased in treatment-group interviews. A recurring theme was that written-first communication created a "decision audit trail" that participants valued. A minority (17%) expressed concern that asynchronous norms increased anxiety around visibility and career progression.
+
+Unintended consequences: Three treatment-group managers reported an initial increase in time spent on written documentation, which they described as "front-loaded effort" that normalised within three weeks.
+
+LIMITATIONS
+
+The study is limited by its relatively small sample size, self-report bias in deep-work measures, and the possibility that the Hawthorne effect inflated positive outcomes in the treatment group. Firms were not randomly assigned to conditions. Findings should not be generalised to non-knowledge-work contexts or organisations with significantly different cultural starting points.
+
+KEY RECOMMENDATIONS
+
+1. Organisations should pilot structured async-first policies in discrete teams before organisation-wide rollout, allowing adaptation of norms to local working patterns.
+2. Async policies should include explicit guidance for managers on maintaining team visibility and fairness in performance assessment, to address anxiety around career progression.
+3. Investment in asynchronous tooling (collaborative documents, project management platforms) is a necessary complement; policy alone without tooling support yielded weaker results in this study.
+4. A follow-up longitudinal study of at least 6 months is warranted to assess whether productivity gains are sustained beyond the initial adoption period.

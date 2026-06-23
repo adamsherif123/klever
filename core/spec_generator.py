@@ -109,8 +109,10 @@ def _infer_task_type(
         "Categories:\n"
         "  extract_fill       — extract structured data from documents\n"
         "  classify_route     — classify input and route to an action\n"
-        "  summarize          — condense or synthesize content\n"
-        "  multistep_workflow — multi-step process using multiple tools\n\n"
+        "  summarize          — for tasks where the output is a digest, summary, or structured overview of input documents\n"
+        "  multistep_workflow — for tasks requiring multiple sequential steps where each "
+        "step's output feeds into the next, such as read-then-draft, "
+        "extract-then-validate, or analyse-then-respond workflows\n\n"
         "Reply with ONLY the category name. No other text."
     )
 

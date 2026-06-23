@@ -180,12 +180,24 @@ class Sandbox:
             messages = _build_messages(config, user_message)
             response = await self._async_client.messages.create(
                 model="claude-haiku-4-5-20251001",
-                max_tokens=2048,
+                max_tokens=4096,
                 system=config.system_prompt,
                 messages=messages,
             )
             raw_response = response.content[0].text if response.content else ""
+
+            if len(raw_response) > 8000:
+                _logger.warning(
+                    "Long response for %s (%d chars): first 500: %r … last 500: %r",
+                    filename,
+                    len(raw_response),
+                    raw_response[:500],
+                    raw_response[-500:],
+                )
+
             extracted = _parse_json_response(raw_response)
+            if extracted is not None:
+                extracted = _flatten_nested_dicts(extracted)
 
             if extracted is None:
                 return FileResult(
@@ -193,7 +205,11 @@ class Sandbox:
                     status=_ERROR,
                     extracted_fields={},
                     review_flag=FLAG_ERROR,
-                    error_message="Failed to parse JSON from agent response",
+                    error_message=(
+                        "Failed to parse JSON response (tried: direct parse, "
+                        "markdown fence extraction, brace-span extraction). "
+                        f"Response preview: {raw_response[:200]!r}"
+                    ),
                     raw_response=raw_response,
                 )
 
@@ -252,6 +268,30 @@ def _build_messages(config: AgentConfig, user_message: str) -> list[dict]:
         messages.append({"role": "assistant", "content": example.output})
     messages.append({"role": "user", "content": user_message})
     return messages
+
+
+def _flatten_nested_dicts(extracted: dict) -> dict:
+    """Hoist nested dict values one level up; top-level keys take precedence on conflict.
+
+    Keys starting with '_' (e.g. _steps, _workflow_complete, _notes) are always kept
+    at the top level unchanged — they are never treated as candidates for hoisting or
+    removal. Lists are also always preserved as-is; only dict values are expanded.
+    """
+    result: dict = {}
+    nested_pairs: list = []
+    for key, value in extracted.items():
+        if key.startswith("_"):
+            # Underscore-prefixed metadata keys are always preserved verbatim
+            result[key] = value
+        elif isinstance(value, dict):
+            nested_pairs.append((key, value))
+        else:
+            result[key] = value
+    for _parent_key, nested in nested_pairs:
+        for nested_key, nested_value in nested.items():
+            if nested_key not in result:
+                result[nested_key] = nested_value
+    return result
 
 
 def _parse_json_response(text: str) -> Optional[dict]:

@@ -40,10 +40,6 @@
         <div class="chat-column">
 
           <div id="messages" class="messages" role="log" aria-live="polite">
-            <div class="welcome-msg">
-              <p>Describe the task you want to automate. Klever will ask clarifying
-              questions to build a complete specification.</p>
-            </div>
           </div>
 
           <div id="completion-banner" class="completion-banner" hidden>
@@ -117,6 +113,41 @@
           <!-- Pending file chips -->
           <div id="run-file-chips" class="file-chips" style="margin-top:12px"></div>
 
+          <!-- Output destination selector -->
+          <div class="output-dest" id="output-dest">
+            <span class="output-dest-label">Output:</span>
+            <label class="dest-radio-label">
+              <input type="radio" name="output-dest" value="csv" id="dest-csv" checked>
+              <span class="dest-radio-text">Download CSV</span>
+            </label>
+            <label class="dest-radio-label" id="dest-sheets-label">
+              <input type="radio" name="output-dest" value="sheets" id="dest-sheets">
+              <span class="dest-radio-text">Write to Google Sheet</span>
+            </label>
+          </div>
+
+          <!-- Google Sheets options (shown when sheets radio selected) -->
+          <div id="sheets-options" class="sheets-options" hidden>
+            <div class="sheets-row">
+              <select id="sheets-select" class="sheets-select">
+                <option value="">Select a Google Sheet…</option>
+              </select>
+              <a id="sheets-open-link" class="sheets-open-link" href="#" target="_blank" rel="noopener" hidden>Open ↗</a>
+            </div>
+            <div class="sheets-row">
+              <label class="sheets-label" for="sheet-tab-input">Tab:</label>
+              <input type="text" id="sheet-tab-input" class="sheet-tab-input" value="Sheet1" placeholder="Sheet1">
+            </div>
+            <label class="sheets-also-csv-label">
+              <input type="checkbox" id="also-csv-cb">
+              <span>Also download CSV</span>
+            </label>
+            <div id="sheets-connect-area" class="sheets-connect-area" hidden>
+              <p class="sheets-connect-msg" id="sheets-connect-msg">Google Sheets is not connected.</p>
+              <button id="sheets-connect-btn" class="sheets-connect-btn">Connect Google Sheets</button>
+            </div>
+          </div>
+
           <!-- Run button + loading -->
           <div class="run-actions">
             <button id="run-btn" class="run-btn" disabled>Run</button>
@@ -127,6 +158,8 @@
           <div id="run-results" class="run-results" hidden>
             <div class="run-results-header">
               <span id="run-summary" class="run-summary"></span>
+            </div>
+            <div class="run-csv-action">
               <button id="download-csv-btn" class="download-csv-btn">Download CSV</button>
             </div>
             <div class="run-table-wrap">
@@ -135,6 +168,12 @@
                 <tbody id="run-table-body"></tbody>
               </table>
             </div>
+          </div>
+
+          <!-- Past runs -->
+          <div id="past-runs-section" class="past-runs-section" hidden>
+            <h3 class="past-runs-heading">Past runs</h3>
+            <div id="past-runs-list" class="past-runs-list"></div>
           </div>
 
         </div>

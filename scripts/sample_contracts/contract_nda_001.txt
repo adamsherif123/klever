@@ -1,0 +1,43 @@
+NON-DISCLOSURE AGREEMENT
+
+This Non-Disclosure Agreement ("Agreement") is made on 10 February 2026 between:
+
+Disclosing Party: Vantage Bio Sciences GmbH, Hauptstraße 47, 10115 Berlin, Germany ("VBS")
+Receiving Party: Perceptron Capital Partners LLP, 200 Aldersgate Street, London EC1A 4HD, United Kingdom ("PCP")
+
+BACKGROUND
+
+VBS is developing a proprietary compound screening platform (the "Technology") and wishes to disclose certain confidential information to PCP for the purpose of evaluating a potential investment or commercial partnership ("the Purpose"). PCP is willing to receive such information on the terms set out in this Agreement.
+
+1. DEFINITION OF CONFIDENTIAL INFORMATION
+
+"Confidential Information" means all non-public information disclosed by VBS to PCP in connection with the Purpose, whether in oral, written, electronic, or any other form, including but not limited to: technical data, formulations, assay results, compound libraries, patent applications (whether filed or pending), financial projections, business plans, customer lists, and know-how.
+
+Confidential Information does not include information that: (a) is or becomes publicly known through no act or omission of PCP; (b) was already known to PCP prior to disclosure as evidenced by written records; (c) is received by PCP from a third party without restriction; or (d) is independently developed by PCP without use of or reference to VBS's information.
+
+2. OBLIGATIONS OF THE RECEIVING PARTY
+
+PCP agrees to: (a) hold all Confidential Information in strict confidence and protect it with at least the same degree of care it uses for its own confidential information, but in no event less than reasonable care; (b) use the Confidential Information solely for the Purpose; (c) limit disclosure of Confidential Information to employees, advisors, and representatives who have a need to know and are bound by confidentiality obligations no less restrictive than those in this Agreement; and (d) promptly notify VBS upon becoming aware of any unauthorised use or disclosure.
+
+3. DURATION
+
+This Agreement takes effect on the date first written above and the confidentiality obligations remain in force for a period of three (3) years from the date of disclosure of any particular item of Confidential Information. This Agreement does not obligate either party to enter into any further agreement or business relationship.
+
+4. RETURN OR DESTRUCTION
+
+Upon written request by VBS, PCP shall promptly return or destroy all materials containing Confidential Information, except for copies retained solely in automated backup systems, which shall be deleted in due course in accordance with PCP's standard data retention policies.
+
+5. NO LICENCE
+
+Nothing in this Agreement grants PCP any right, title, or licence in or to the Confidential Information, the Technology, or any intellectual property owned by VBS.
+
+6. REMEDIES
+
+PCP acknowledges that breach of this Agreement may cause irreparable harm to VBS for which monetary damages would be an inadequate remedy, and that VBS shall therefore be entitled to seek injunctive relief without the requirement to post a bond.
+
+7. GOVERNING LAW AND JURISDICTION
+
+This Agreement is governed by the laws of England and Wales. The parties submit to the exclusive jurisdiction of the courts of England and Wales.
+
+Signed for Vantage Bio Sciences GmbH: ___________________  Date: _______________
+Signed for Perceptron Capital Partners LLP: ___________________  Date: _______________

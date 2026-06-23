@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 from typing import Optional
 
-from sqlalchemy import DateTime, ForeignKey, Index, String
+from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
@@ -54,6 +54,9 @@ class Project(Base):
     )
     generated_agents: Mapped[list[GeneratedAgent]] = relationship(
         "GeneratedAgent", back_populates="project", cascade="all, delete-orphan"
+    )
+    run_history: Mapped[list[RunHistory]] = relationship(
+        "RunHistory", back_populates="project", cascade="all, delete-orphan"
     )
 
     def __repr__(self) -> str:
@@ -155,4 +158,39 @@ class GeneratedAgent(Base):
         return (
             f"<GeneratedAgent id={self.id!r} project_id={self.project_id!r} "
             f"template_id={self.template_id!r}>"
+        )
+
+
+class RunHistory(Base):
+    """
+    A saved record of one agent run (one call to /run/stream).
+
+    `results` stores the full list of FileResult dicts so past CSV downloads can
+    be regenerated without re-running the agent.
+    """
+
+    __tablename__ = "run_history"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_uuid)
+    project_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now_utc
+    )
+    file_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    ok_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    review_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    error_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    results: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    duration_seconds: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+
+    project: Mapped[Project] = relationship("Project", back_populates="run_history")
+
+    __table_args__ = (Index("ix_run_history_project_id", "project_id"),)
+
+    def __repr__(self) -> str:
+        return (
+            f"<RunHistory id={self.id!r} project_id={self.project_id!r} "
+            f"file_count={self.file_count}>"
         )

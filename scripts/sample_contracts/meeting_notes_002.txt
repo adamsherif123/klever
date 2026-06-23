@@ -1,0 +1,58 @@
+PROJECT KICKOFF MEETING NOTES
+Project: Compass — Customer Portal Rebuild
+Date: Monday 23 February 2026, 10:00–11:30 GMT
+Platform: Microsoft Teams (hybrid — London office + remote)
+
+TEAM MEMBERS PRESENT
+Sophie Arkwright (Project Lead, Product), Ben Nguyen (Engineering Lead), Amara Diallo (UX Lead), Cressida Hall (QA Lead), Tom Vickers (Data Engineering), Priti Bhatia (Stakeholder, Head of Customer Success), James O'Brien (Scrum Master)
+
+ABSENT: Fatima Rashid (Security Review) — will review notes asynchronously
+
+PURPOSE
+To align the team on project scope, timeline, responsibilities, and risks before development begins on 2 March 2026.
+
+PROJECT OVERVIEW
+Arkwright opened by summarising the business case. The current customer portal (built in 2018) has a 68% task-completion rate, generates ~200 support tickets per month directly attributable to usability issues, and cannot support the new API integrations required for the 2026 product roadmap. The Compass project will deliver a rebuilt portal on a modern stack with improved UX, full API compatibility, and accessibility to WCAG 2.1 AA standard.
+
+SCOPE BOUNDARIES
+In scope: authentication and SSO, dashboard, account management, usage reporting, support ticket submission, API key management.
+Out of scope: billing portal (separate project, Q3 2026), native mobile app.
+
+TIMELINE AND MILESTONES
+- Sprint 0 (design and architecture): 2–13 March 2026
+- Alpha (core flows, internal only): 30 April 2026
+- Beta (limited external customers): 30 May 2026
+- General Availability: 30 June 2026
+
+Nguyen flagged that the Alpha deadline assumes the authentication service migration (owned by Infrastructure, not this team) is complete by 20 April. O'Brien to track this as a dependency.
+
+TEAM RESPONSIBILITIES
+- Product (Arkwright): requirements, stakeholder sign-off, final acceptance testing
+- Engineering (Nguyen): backend API and infrastructure
+- UX (Diallo): design system, user testing, front-end guidance
+- QA (Hall): test plan, regression suite, accessibility audit
+- Data (Vickers): usage analytics pipeline
+- Scrum Master (O'Brien): sprint ceremonies, blocker escalation
+
+RISKS IDENTIFIED
+1. Auth service dependency (HIGH): If Infrastructure delays beyond 20 April, Alpha will slip. Owner: O'Brien to flag weekly.
+2. Design-development handoff friction (MEDIUM): Previous projects lost 2 weeks here. Mitigation: Diallo and Nguyen to establish a shared Figma-to-code workflow by end of Sprint 0.
+3. Scope creep from Customer Success (MEDIUM): Bhatia acknowledged the team will submit feature requests throughout. Agreed: all change requests go through Arkwright and will be assessed against timeline impact.
+4. Accessibility audit timing (LOW): If QA audit reveals issues late, remediation may delay GA. Mitigation: Hall to run rolling accessibility checks from Alpha.
+
+DECISIONS MADE
+- Tech stack confirmed: Next.js (front-end), FastAPI (back-end), PostgreSQL, AWS ECS.
+- Weekly sprint review every Thursday at 3pm; O'Brien to send calendar invites today.
+- All team communication in #compass-project Slack channel; decisions logged in Notion.
+- Security review (Rashid) to be scheduled before Beta release; O'Brien to arrange.
+
+ACTION ITEMS
+- O'Brien: Send calendar invites for weekly sprint reviews by EOD 23 Feb
+- O'Brien: Track auth service migration status weekly from 16 March
+- O'Brien: Schedule security review with Rashid before 15 May
+- Diallo + Nguyen: Establish Figma-to-code workflow by 13 March
+- Hall: Draft test plan and share with team by 6 March
+
+NEXT MEETING
+Sprint 0 review: 13 March 2026, 10:00 GMT (Teams)
+Notes prepared by: James O'Brien
