@@ -41,10 +41,13 @@ _OUTPUT_FORMAT_BLOCK = textwrap.dedent("""\
       "word_count_original": integer — approximate word count of the input document,
       "word_count_summary": integer — word count of the summary field
     }
-    If the spec's decision_logic specifies a different output structure, follow the spec — the above is the default when not specified.""")
+    If the spec's decision_logic specifies a different output structure, follow the spec — the above is the default when not specified.
+    IMPORTANT: All field values must be narrative prose strings — complete sentences or readable paragraphs. Do not return structured sub-objects, nested dicts, or individual named sub-fields as separate keys. For example, do not return {"employer": "...", "employee": "...", "role": "..."} — instead return {"parties": "This agreement is between Falcon Ridge Capital Ltd (Employer) and Dr Natalie Chen (Employee), appointed as Head of Quantitative Research."}. Consolidate all information for each section into a single readable string value.""")
 
 _GENERAL_INSTRUCTIONS = textwrap.dedent("""\
     ## General Instructions
+    - Return ONLY the fields specified in the output section above. Do not add summaries, counts, totals, metadata, status fields, or any key not explicitly requested. Every key in your JSON response must correspond directly to a field the user asked for. If you are tempted to add a helpful extra field, do not — omit it entirely.
+    - Respond with a single JSON object and nothing else. Do NOT return CSV, include a header row, or put multiple fields inside one string.
     - Summarise only what is explicitly present in the document — do not infer, speculate, or add external knowledge.
     - Preserve the original meaning — do not introduce bias or change the intent of the source material.
     - If the document is too short to meaningfully summarise, return the full text as the summary and note this in a top-level '_notes' key.

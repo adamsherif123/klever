@@ -126,14 +126,37 @@ class ExtractFillTemplate(Template):
             criteria_lines = "\n".join(f"  - {c}" for c in spec.success_criteria)
             sections.append(f"## Success Criteria\n{criteria_lines}")
 
+        # Strict output shape — always injected to prevent CSV-format drift
+        strict_lines = [
+            "## Output Format — Strict",
+            "Respond with a single JSON object and nothing else. "
+            "Use exactly one key per field. "
+            "Do NOT return CSV. "
+            "Do NOT include a header row. "
+            "Do NOT put multiple fields inside one string. "
+            "Do NOT wrap the object in an array. "
+            "Do NOT add explanatory text before or after the JSON.",
+        ]
+        if spec.expected_output_fields:
+            field_list = ", ".join(spec.expected_output_fields)
+            skeleton = json.dumps(
+                {f: "" for f in spec.expected_output_fields}, indent=2
+            )
+            strict_lines.append(
+                f"Return a JSON object with EXACTLY these keys: {field_list}\n\n"
+                f"Use this structure (fill in each value from the document):\n{skeleton}"
+            )
+        sections.append("\n\n".join(strict_lines))
+
         # Behavioural constraints always appended
         sections.append(
             textwrap.dedent("""\
                 ## General Instructions
+                - Return ONLY the fields specified in the output section above. Do not add summaries, counts, totals, metadata, status fields, or any key not explicitly requested. Every key in your JSON response must correspond directly to a field the user asked for. If you are tempted to add a helpful extra field, do not — omit it entirely.
                 - Extract only what is explicitly present in the source; do not infer or hallucinate values.
                 - If a field cannot be found, output `null` for that field and add a note in a top-level `_extraction_notes` key.
                 - Preserve original values (amounts, dates, names) exactly as they appear in the source.
-                - Return your output as a single, valid JSON object unless the output format specifies otherwise.""")
+                - Return your output as a single, valid JSON object.""")
         )
 
         return "\n\n".join(sections)

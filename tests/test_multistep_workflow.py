@@ -239,7 +239,7 @@ class TestMultistepBuild:
     def test_system_prompt_contains_flat_json_instruction(self, template, valid_spec):
         config = template.build(valid_spec)
         assert "flat JSON key-value pairs" in config.system_prompt
-        assert "Do NOT return a CSV string" in config.system_prompt
+        assert "NEVER generate a CSV string" in config.system_prompt
 
     def test_system_prompt_contains_general_instructions(self, template, valid_spec):
         config = template.build(valid_spec)

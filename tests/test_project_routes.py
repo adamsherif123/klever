@@ -11,7 +11,7 @@ from sqlalchemy.pool import StaticPool
 from api.main import app
 from api.routes import _file_type_label
 from storage.db import get_db
-from storage.models import Base, GeneratedAgent, Project, RunHistory, Spec
+from storage.models import Base, Conversation, GeneratedAgent, Project, RunHistory, Spec
 
 
 # ---------------------------------------------------------------------------
@@ -399,6 +399,87 @@ class TestAgentSummary:
         assert diff < 5  # within 5 seconds
 
 
+# ---------------------------------------------------------------------------
+# DELETE /projects/{id}
+# ---------------------------------------------------------------------------
+
+
+class TestDeleteProject:
+    def test_returns_204_and_project_removed_from_db(self, test_client, test_db_session):
+        proj = test_client.post("/api/v1/projects", json={"name": "To Delete"}).json()
+        project_id = proj["id"]
+
+        resp = test_client.delete(f"/api/v1/projects/{project_id}")
+
+        assert resp.status_code == 204
+        assert test_db_session.get(Project, project_id) is None
+
+    def test_returns_404_for_nonexistent_project(self, test_client):
+        resp = test_client.delete("/api/v1/projects/does-not-exist")
+
+        assert resp.status_code == 404
+
+    def test_deleted_project_absent_from_list(self, test_client, test_db_session):
+        proj = test_client.post("/api/v1/projects", json={"name": "Deletable"}).json()
+        project_id = proj["id"]
+
+        test_client.delete(f"/api/v1/projects/{project_id}")
+
+        ids = [p["id"] for p in test_client.get("/api/v1/projects").json()]
+        assert project_id not in ids
+
+    def test_cascade_deletes_all_related_records(self, test_client, test_db_session):
+        """Deleting a project must cascade-remove Conversation, Spec, GeneratedAgent,
+        and RunHistory rows that belong to it."""
+        proj = test_client.post("/api/v1/projects", json={"name": "Cascade Test"}).json()
+        project_id = proj["id"]
+
+        # Conversation
+        convo = Conversation(project_id=project_id, messages=[])
+        test_db_session.add(convo)
+        test_db_session.flush()
+        convo_id = convo.id
+
+        # Spec
+        spec = Spec(project_id=project_id, spec_data=_MINIMAL_SPEC_DATA, version=1)
+        test_db_session.add(spec)
+        test_db_session.flush()
+        spec_id = spec.id
+
+        # GeneratedAgent (depends on Spec)
+        agent = GeneratedAgent(
+            project_id=project_id,
+            spec_id=spec_id,
+            template_id="extract_fill",
+            agent_config=_MINIMAL_AGENT_CONFIG,
+        )
+        test_db_session.add(agent)
+        test_db_session.flush()
+        agent_id = agent.id
+
+        # RunHistory
+        run = RunHistory(
+            project_id=project_id,
+            file_count=2, ok_count=2, review_count=0, error_count=0,
+            results=[], duration_seconds=1.0,
+        )
+        test_db_session.add(run)
+        test_db_session.commit()
+        run_id = run.id
+
+        resp = test_client.delete(f"/api/v1/projects/{project_id}")
+        assert resp.status_code == 204
+
+        # Expire session cache so we read fresh from DB
+        test_db_session.expire_all()
+
+        assert test_db_session.get(Project, project_id) is None
+        assert test_db_session.get(Conversation, convo_id) is None
+        assert test_db_session.get(Spec, spec_id) is None
+        assert test_db_session.get(GeneratedAgent, agent_id) is None
+        assert test_db_session.get(RunHistory, run_id) is None
+
+
 class TestFileTypeLabel:
     def test_known_mime_types_map_to_readable_labels(self):
         assert _file_type_label("application/pdf") == "PDF"
@@ -410,9 +491,20 @@ class TestFileTypeLabel:
         assert _file_type_label("any") == "Any file"
 
     def test_unknown_type_returned_unchanged(self):
-        assert _file_type_label("application/vnd.ms-excel") == "application/vnd.ms-excel"
         assert _file_type_label("custom/type") == "custom/type"
+        assert _file_type_label("application/octet-stream") == "application/octet-stream"
 
     def test_case_insensitive(self):
         assert _file_type_label("Application/PDF") == "PDF"
         assert _file_type_label("TEXT/PLAIN") == "Text file"
+
+    def test_office_and_image_mime_types(self):
+        docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        pptx = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        assert _file_type_label(docx) == "Word document"
+        assert _file_type_label("application/msword") == "Word document"
+        assert _file_type_label(xlsx) == "Excel file"
+        assert _file_type_label("application/vnd.ms-excel") == "Excel file"
+        assert _file_type_label(pptx) == "PowerPoint file"
+        assert _file_type_label("image/jpg") == "JPEG image"

@@ -53,6 +53,8 @@ _INTERMEDIATE_STATE_INSTRUCTIONS = textwrap.dedent("""\
 
 _OUTPUT_FORMAT_INSTRUCTIONS = textwrap.dedent("""\
     ## Output Format Instructions
+    Respond with a single JSON object and nothing else. Do NOT return CSV, include a header row, or put multiple fields inside one string. Underscore-prefixed keys (_steps, _workflow_complete, _notes) are allowed.
+
     Return a single valid JSON object with:
     - All fields specified in the Final Output section above (the final deliverable fields)
     - A '_steps' array documenting each intermediate step result
@@ -60,13 +62,14 @@ _OUTPUT_FORMAT_INSTRUCTIONS = textwrap.dedent("""\
 false if any step was INCOMPLETE
     - A '_notes' string for any overall observations (optional, omit if nothing to add)
 
-    IMPORTANT: Return all output fields as flat JSON key-value pairs. Do NOT return a CSV \
-string, markdown table, or any nested format inside the JSON. Each field in the Final Output \
-section above should be a separate key at the top level of the JSON object. The system will \
-handle converting to CSV — your job is to return clean JSON only.""")
+    IMPORTANT: Return all output fields as flat JSON key-value pairs. \
+NEVER generate a CSV string — the system converts JSON to CSV. \
+NEVER use wrapper keys like 'results_csv', 'result', 'output', or 'data'. \
+Use only the exact key names from the Required JSON Keys list above.""")
 
 _GENERAL_INSTRUCTIONS = textwrap.dedent("""\
     ## General Instructions
+    - Return ONLY the fields specified in the output section above. Do not add summaries, counts, totals, metadata, status fields, or any key not explicitly requested. Every key in your JSON response must correspond directly to a field the user asked for. If you are tempted to add a helpful extra field, do not — omit it entirely.
     - Execute every step in sequence — do not jump ahead.
     - Base each step only on the input document and the results of previous steps \
 — do not invent information.
@@ -187,10 +190,24 @@ class MultistepWorkflowTemplate(Template):
         # Final output
         if spec.outputs:
             output_lines = "\n".join(
-                f"  - **{out.name}** ({out.file_type}): {out.description}"
+                f"  - **{out.name}**: {out.description}"
                 for out in spec.outputs
             )
-            sections.append(f"## Final Output You Must Produce\n{output_lines}")
+            if spec.expected_output_fields:
+                field_list = ", ".join(f'"{f}"' for f in spec.expected_output_fields)
+            else:
+                field_list = ", ".join(
+                    f'"{out.name.lower().replace(" ", "_")}"'
+                    for out in spec.outputs
+                )
+            sections.append(
+                f"## Final Output You Must Produce\n{output_lines}\n\n"
+                f"REQUIRED JSON KEYS: Your response must contain exactly "
+                f"these keys at the top level (in addition to _steps and "
+                f"_workflow_complete): {field_list}\n"
+                f"Do NOT use a key called 'results_csv', 'result', 'output', "
+                f"or 'data'. Use the exact key names listed above."
+            )
 
         # Workflow steps — the defining section of this template
         if spec.decision_logic:

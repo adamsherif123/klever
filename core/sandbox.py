@@ -5,6 +5,8 @@ Sandbox: runs a generated agent against uploaded files and spec test cases.
 from __future__ import annotations
 
 import asyncio
+import csv as _csv
+import io
 import json
 import logging
 import os
@@ -197,7 +199,10 @@ class Sandbox:
 
             extracted = _parse_json_response(raw_response)
             if extracted is not None:
-                extracted = _flatten_nested_dicts(extracted)
+                extracted = _normalize_extracted_fields(
+                    extracted,
+                    ordered_keys=spec.expected_output_fields or None,
+                )
 
             if extracted is None:
                 return FileResult(
@@ -270,28 +275,212 @@ def _build_messages(config: AgentConfig, user_message: str) -> list[dict]:
     return messages
 
 
-def _flatten_nested_dicts(extracted: dict) -> dict:
-    """Hoist nested dict values one level up; top-level keys take precedence on conflict.
+def _flatten_nested_dicts(extracted: dict, _depth: int = 0) -> dict:
+    """Flatten nested dicts up to 3 levels deep; top-level keys win on collision.
 
-    Keys starting with '_' (e.g. _steps, _workflow_complete, _notes) are always kept
-    at the top level unchanged — they are never treated as candidates for hoisting or
-    removal. Lists are also always preserved as-is; only dict values are expanded.
+    Rules applied at every level:
+    - Keys starting with '_' at the current top level are preserved verbatim
+      (their values are never expanded, even if the value is itself a dict).
+    - Dict values are expanded: their keys are hoisted to the current level.
+    - A list value containing exactly one dict is unwrapped and its keys hoisted.
+      Multi-element lists and lists of non-dicts are kept as-is.
+    - On key collision, the already-present (shallower) key wins.
+    - Recursion stops after 3 passes to avoid pathological inputs.
     """
+    if _depth >= 3:
+        return extracted
+
     result: dict = {}
-    nested_pairs: list = []
+    needs_another_pass = False
+
     for key, value in extracted.items():
         if key.startswith("_"):
-            # Underscore-prefixed metadata keys are always preserved verbatim
             result[key] = value
+        elif isinstance(value, list) and len(value) == 1 and isinstance(value[0], dict):
+            # Unwrap single-element list-of-dict — most common agent failure mode.
+            for nested_key, nested_value in value[0].items():
+                if nested_key not in result:
+                    result[nested_key] = nested_value
+                    if isinstance(nested_value, dict):
+                        needs_another_pass = True
         elif isinstance(value, dict):
-            nested_pairs.append((key, value))
+            for nested_key, nested_value in value.items():
+                if nested_key not in result:
+                    result[nested_key] = nested_value
+                    if isinstance(nested_value, dict):
+                        needs_another_pass = True
         else:
             result[key] = value
-    for _parent_key, nested in nested_pairs:
-        for nested_key, nested_value in nested.items():
-            if nested_key not in result:
-                result[nested_key] = nested_value
+
+    if needs_another_pass:
+        return _flatten_nested_dicts(result, _depth + 1)
     return result
+
+
+def _order_fields(fields: dict, ordered_keys: list[str]) -> dict:
+    """Reorder fields dict so keys matching ordered_keys come first (in that order),
+    followed by remaining non-underscore keys, followed by underscore-prefixed keys.
+
+    Matching is case-insensitive and snake_case-normalised so 'Candidate Name'
+    matches 'candidate_name' in ordered_keys.
+    """
+    def _norm(k: str) -> str:
+        return k.lower().replace(" ", "_")
+
+    ordered_normalised = [_norm(k) for k in ordered_keys]
+
+    primary: dict = {}
+    secondary: dict = {}
+    internal: dict = {}
+
+    for key, value in fields.items():
+        if key.startswith("_"):
+            internal[key] = value
+        elif _norm(key) in ordered_normalised:
+            primary[key] = value
+        else:
+            secondary[key] = value
+
+    result: dict = {}
+    for ok in ordered_keys:
+        norm_ok = _norm(ok)
+        for key in primary:
+            if _norm(key) == norm_ok:
+                result[key] = primary[key]
+                break
+    result.update(secondary)
+    result.update(internal)
+    return result
+
+
+def _try_hoist_csv(value: str) -> dict | None:
+    """Parse a two-row CSV string (header + data) and return snake_case field dict.
+
+    Returns None when counting or parsing fails so the caller can try another path.
+    """
+    try:
+        reader = _csv.reader(io.StringIO(value.strip()))
+        rows = list(reader)
+        if len(rows) >= 2:
+            headers = [h.strip().lower().replace(" ", "_") for h in rows[0]]
+            vals = rows[1]
+            if len(headers) == len(vals) and all(headers):
+                return {
+                    h: v.strip()
+                    for h, v in zip(headers, vals)
+                    if h and not h.startswith("_")
+                }
+    except Exception:
+        pass
+    return None
+
+
+def _looks_like_csv_container(
+    key: str, value: str, ordered_keys: list[str] | None
+) -> bool:
+    """Return True only when we are confident the value is a CSV blob, not free text.
+
+    Fires when at least one guard holds:
+    - The key name matches /csv|results?_?(csv|table)/i
+    - The snake-cased first-line tokens overlap ordered_keys by >= 2 names
+    - The first line has >= 3 short, punctuation-free header-like tokens
+    """
+    if re.search(r"csv|results?_?(csv|table)", key, re.IGNORECASE):
+        return True
+    first_line = value.strip().split("\n")[0]
+    if ordered_keys:
+        first_tokens = {
+            t.strip().lower().replace(" ", "_") for t in first_line.split(",")
+        }
+        norm_ordered = {k.lower().replace(" ", "_") for k in ordered_keys}
+        if len(first_tokens & norm_ordered) >= 2:
+            return True
+    tokens = [t.strip() for t in first_line.split(",")]
+    if len(tokens) >= 3 and all(
+        len(t) <= 40 and not any(p in t for p in ".!?") for t in tokens
+    ):
+        return True
+    return False
+
+
+def _normalize_extracted_fields(raw: dict, ordered_keys: list[str] | None = None) -> dict:
+    """Normalize parsed JSON from any agent template into a clean flat dict.
+
+    Runs a deterministic pipeline. Underscore-prefixed keys (_steps, _notes,
+    _workflow_complete, _extraction_notes) are never modified by any pass.
+
+    Pre-pass: Strip leading/trailing whitespace from all keys.
+    Pass 1+2: _flatten_nested_dicts — single-element list-of-dict unwrap and
+              recursive dict hoisting up to 3 levels.
+    Pass 3:   Multi-element list of dicts → semicolon-separated "k=v, ..." string.
+    Pass 4:   List of primitives → comma-joined string.
+    Pass 5:   Booleans / "true"/"false" strings → "Yes"/"No".
+    Pass 6:   Numbers → string representation.
+    Pass 7:   None / "null" strings → key removed from result.
+    If ordered_keys is provided, fields are reordered via _order_fields().
+    """
+    raw = {k.strip(): v for k, v in raw.items()}
+    result = _flatten_nested_dicts(raw)
+
+    normalised: dict = {}
+    for key, value in result.items():
+        if key.startswith("_"):
+            normalised[key] = value
+            continue
+
+        if isinstance(value, list):
+            if len(value) == 0:
+                pass  # drop — nothing to display
+            elif len(value) == 1 and isinstance(value[0], dict):
+                # Single-element list-of-dict that survived structural flattening
+                # (was nested inside another dict during pass 2). Format as k=v string.
+                normalised[key] = ", ".join(f"{k}={v}" for k, v in value[0].items())
+            elif all(isinstance(item, dict) for item in value):
+                # Pass 3: multi-element list of dicts → semicolon-separated.
+                parts = [", ".join(f"{k}={v}" for k, v in item.items()) for item in value]
+                normalised[key] = "; ".join(parts)
+            else:
+                # Pass 4: list of primitives → comma-joined string.
+                normalised[key] = ", ".join(str(item) for item in value)
+        elif isinstance(value, bool):
+            # Pass 5: bool → "Yes"/"No" (must check before int: bool is subclass of int).
+            normalised[key] = "Yes" if value else "No"
+        elif isinstance(value, str) and value.strip().lower() in ("true", "false"):
+            # Pass 5: string "true"/"false" → "Yes"/"No".
+            normalised[key] = "Yes" if value.strip().lower() == "true" else "No"
+        elif value is None or (isinstance(value, str) and value.strip().lower() == "null"):
+            # Pass 7: strip None/"null" values entirely.
+            pass
+        elif isinstance(value, (int, float)):
+            # Pass 6: number → string.
+            normalised[key] = str(value)
+        else:
+            if (
+                isinstance(value, str)
+                and "\n" in value
+                and "," in value
+                and not value.strip().startswith("{")
+                and not value.strip().startswith("[")
+                and _looks_like_csv_container(key, value, ordered_keys)
+            ):
+                hoisted = _try_hoist_csv(value)
+                if hoisted is not None:
+                    # Success path: hoist all fields, drop original key.
+                    for h, v in hoisted.items():
+                        normalised[h] = v
+                    continue
+                else:
+                    # Drop path: CSV container that can't be cleanly parsed.
+                    continue
+            normalised[key] = value
+
+    normalised = {
+        (k.lower().replace(" ", "_") if not k.startswith("_") else k): v
+        for k, v in normalised.items()
+    }
+    if ordered_keys:
+        normalised = _order_fields(normalised, ordered_keys)
+    return normalised
 
 
 def _parse_json_response(text: str) -> Optional[dict]:

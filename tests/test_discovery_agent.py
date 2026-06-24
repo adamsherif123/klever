@@ -151,7 +151,7 @@ class TestProcessMessage:
 
     def test_returns_tuple_of_state_reply_ready(self):
         client = self._mock_client({"reply": "What documents will the agent process?"})
-        state, reply, ready = process_message([], DiscoveryState(), "I need to automate invoice processing.", _client=client)
+        state, reply, ready, _ = process_message([], DiscoveryState(), "I need to automate invoice processing.", _client=client)
         assert isinstance(state, DiscoveryState)
         assert isinstance(reply, str)
         assert isinstance(ready, bool)
@@ -159,7 +159,7 @@ class TestProcessMessage:
     def test_reply_comes_from_tool_input(self):
         expected_reply = "What file format are the invoices in?"
         client = self._mock_client({"reply": expected_reply})
-        _, reply, _ = process_message([], DiscoveryState(), "We get invoices.", _client=client)
+        _, reply, _, _ = process_message([], DiscoveryState(), "We get invoices.", _client=client)
         assert reply == expected_reply
 
     def test_state_updates_from_tool_output(self):
@@ -168,7 +168,7 @@ class TestProcessMessage:
             "problem_summary": "Extract line items from invoices.",
             "task_type": "extract_fill",
         })
-        state, _, _ = process_message([], DiscoveryState(), "We process invoices.", _client=client)
+        state, _, _, _ = process_message([], DiscoveryState(), "We process invoices.", _client=client)
         assert state.problem_summary == "Extract line items from invoices."
         assert state.task_type == "extract_fill"
 
@@ -176,7 +176,7 @@ class TestProcessMessage:
         existing = DiscoveryState(problem_summary="Already known summary.")
         # Claude returns only a new task_type, not a new problem_summary
         client = self._mock_client({"reply": "OK.", "task_type": "extract_fill"})
-        state, _, _ = process_message([], existing, "More detail.", _client=client)
+        state, _, _, _ = process_message([], existing, "More detail.", _client=client)
         # Existing problem_summary should be preserved
         assert state.problem_summary == "Already known summary."
         assert state.task_type == "extract_fill"
@@ -184,7 +184,7 @@ class TestProcessMessage:
     def test_null_field_in_update_does_not_overwrite(self):
         existing = DiscoveryState(problem_summary="Keep this.")
         client = self._mock_client({"reply": "Q.", "problem_summary": None})
-        state, _, _ = process_message([], existing, "Hi.", _client=client)
+        state, _, _, _ = process_message([], existing, "Hi.", _client=client)
         assert state.problem_summary == "Keep this."
 
     def test_list_field_replaced_when_provided(self):
@@ -193,13 +193,13 @@ class TestProcessMessage:
             "reply": "OK.",
             "decision_logic": ["New step one.", "New step two."],
         })
-        state, _, _ = process_message([], existing, "Update.", _client=client)
+        state, _, _, _ = process_message([], existing, "Update.", _client=client)
         assert state.decision_logic == ["New step one.", "New step two."]
 
     def test_list_field_preserved_when_not_provided(self):
         existing = DiscoveryState(decision_logic=["Keep this step."])
         client = self._mock_client({"reply": "Q."})  # no decision_logic in update
-        state, _, _ = process_message([], existing, "No update.", _client=client)
+        state, _, _, _ = process_message([], existing, "No update.", _client=client)
         assert state.decision_logic == ["Keep this step."]
 
     def test_ready_false_when_state_incomplete(self):
@@ -207,7 +207,7 @@ class TestProcessMessage:
             "reply": "What outputs do you need?",
             "problem_summary": "Extract invoice data.",
         })
-        _, _, ready = process_message([], DiscoveryState(), "Process invoices.", _client=client)
+        _, _, ready, _ = process_message([], DiscoveryState(), "Process invoices.", _client=client)
         assert ready is False
 
     def test_ready_true_when_state_becomes_complete(self):
@@ -220,7 +220,7 @@ class TestProcessMessage:
             "decision_logic": ["Extract vendor name from header."],
             "success_criteria": ["All fields extracted correctly."],
         })
-        _, _, ready = process_message([], DiscoveryState(), "Final message.", _client=client)
+        _, _, ready, _ = process_message([], DiscoveryState(), "Final message.", _client=client)
         assert ready is True
 
     def test_ready_false_when_complete_but_question_still_asked(self):
@@ -240,7 +240,7 @@ class TestProcessMessage:
             "decision_logic": ["Extract vendor name from header."],
             "success_criteria": ["All fields extracted correctly."],
         })
-        state, reply, ready = process_message([], DiscoveryState(), "Here's my task.", _client=client)
+        state, reply, ready, _ = process_message([], DiscoveryState(), "Here's my task.", _client=client)
         # State would pass is_complete() independently...
         assert state.is_complete() is True
         # ...but ready_for_spec must be False because a question is still pending.
@@ -257,7 +257,7 @@ class TestProcessMessage:
             "decision_logic": ["Extract vendor name from header."],
             "success_criteria": ["All fields extracted correctly."],
         })
-        _, _, ready = process_message([], DiscoveryState(), "Message.", _client=client)
+        _, _, ready, _ = process_message([], DiscoveryState(), "Message.", _client=client)
         assert ready is False
 
     def test_conversation_history_appended_before_api_call(self):
@@ -296,10 +296,45 @@ class TestProcessMessage:
             "reply": "What outputs?",
             "inputs": [{"name": "doc", "file_type": "application/pdf", "description": "A PDF."}],
         })
-        state, _, _ = process_message([], DiscoveryState(), "I have PDFs.", _client=client)
+        state, _, _, _ = process_message([], DiscoveryState(), "I have PDFs.", _client=client)
         assert len(state.inputs) == 1
         assert isinstance(state.inputs[0], IOSpec)
         assert state.inputs[0].name == "doc"
+
+
+class TestProcessMessageUiMetadata:
+    def _mock_client(self, tool_input: dict) -> MagicMock:
+        client = MagicMock()
+        client.messages.create.return_value = _make_tool_response(tool_input)
+        return client
+
+    def test_returns_4_tuple(self):
+        client = self._mock_client({"reply": "What documents?"})
+        result = process_message([], DiscoveryState(), "Hi.", _client=client)
+        assert len(result) == 4
+
+    def test_ui_metadata_question_type_extracted(self):
+        client = self._mock_client({
+            "reply": "Do you need the output as a CSV or PDF?",
+            "question_type": "yes_no",
+        })
+        _, _, _, ui = process_message([], DiscoveryState(), "Hi.", _client=client)
+        assert ui["question_type"] == "yes_no"
+
+    def test_ui_metadata_suggested_answers_extracted(self):
+        client = self._mock_client({
+            "reply": "What format are your files?",
+            "question_type": "multiple_choice",
+            "suggested_answers": ["PDF", "Excel/CSV", "Word document", "Something else"],
+        })
+        _, _, _, ui = process_message([], DiscoveryState(), "Hi.", _client=client)
+        assert ui["suggested_answers"] == ["PDF", "Excel/CSV", "Word document", "Something else"]
+
+    def test_ui_metadata_defaults_when_fields_missing(self):
+        client = self._mock_client({"reply": "What do you need?"})
+        _, _, _, ui = process_message([], DiscoveryState(), "Hi.", _client=client)
+        assert ui["question_type"] is None
+        assert ui["suggested_answers"] == []
 
 
 # ---------------------------------------------------------------------------
@@ -345,7 +380,7 @@ def _mock_process_message(reply: str = "What format are your invoices?", ready: 
             problem_summary="Extract invoice data.",
             inputs=[IOSpec(name="invoice_pdf", file_type="application/pdf", description="Invoice.")],
         ) if not current_state.problem_summary else current_state
-        return updated, reply, ready
+        return updated, reply, ready, {}
     return _impl
 
 
@@ -421,7 +456,7 @@ class TestSendMessageEndpoint:
 
         def capturing_process_message(conversation_history, current_state, new_message, **kwargs):
             captured_states.append(current_state)
-            return current_state, "Next question.", False
+            return current_state, "Next question.", False, {}
 
         with patch("api.routes.process_message", capturing_process_message):
             test_client.post(
@@ -448,7 +483,7 @@ class TestSendMessageEndpoint:
 
         def capturing_pm(conversation_history, current_state, new_message, uploaded_files=None, **kwargs):
             captured_files.append(uploaded_files)
-            return current_state, "Q.", False
+            return current_state, "Q.", False, {}
 
         with patch("api.routes.process_message", capturing_pm):
             test_client.post(
@@ -889,4 +924,139 @@ class TestGetAgentEndpoint:
         assert isinstance(body["system_prompt"], str)
         assert len(body["system_prompt"]) > 0
         assert isinstance(body["tools"], list)
-        assert isinstance(body["few_shot_examples"], list)
+
+
+# ---------------------------------------------------------------------------
+# Discovery → spec carry: test_cases flow through to AgentSpec
+# ---------------------------------------------------------------------------
+
+
+class TestDiscoveryToSpecTestCasesCarry:
+    """
+    Proves that test_cases populated during discovery survive into generate_spec().
+    Uses a mocked Anthropic client and a real temp file so extract_file_content runs.
+    task_type is set in the mock so no API call is needed for inference.
+    """
+
+    def _make_client_with_test_cases(self, tmp_path) -> MagicMock:
+        sample_file = tmp_path / "sample.txt"
+        sample_file.write_text("Invoice #001\nVendor: Acme Corp\nTotal: $500", encoding="utf-8")
+
+        tool_input = {
+            "reply": "I understand. Please confirm.",
+            "asked_followup_question": False,
+            "question_type": "confirmation",
+            "task_type": "extract_fill",
+            "problem_summary": "Extract vendor and total from invoices.",
+            "inputs": [{"name": "invoice", "file_type": "application/pdf", "description": "Invoice PDF."}],
+            "outputs": [{"name": "result", "file_type": "application/json", "description": "Extracted data."}],
+            "decision_logic": ["Extract vendor name.", "Extract total amount."],
+            "success_criteria": ["All fields present."],
+            "test_cases": [
+                {
+                    "input_description": "Invoice from Acme Corp, total $500.",
+                    "expected_output_description": "vendor=Acme Corp, total=500",
+                    "expected_output_data": {"vendor": "Acme Corp", "total": "500"},
+                }
+            ],
+        }
+        block = MagicMock()
+        block.type = "tool_use"
+        block.name = "update_discovery_state"
+        block.input = tool_input
+
+        response = MagicMock()
+        response.content = [block]
+
+        client = MagicMock()
+        client.messages.create.return_value = response
+        return client, str(sample_file)
+
+    def test_test_cases_land_in_updated_state(self, tmp_path):
+        from core.discovery_agent import process_message, DiscoveryState
+        client, sample_path = self._make_client_with_test_cases(tmp_path)
+        state, _, _, _ = process_message(
+            [],
+            DiscoveryState(),
+            "Process invoices.",
+            uploaded_files=[sample_path],
+            _client=client,
+        )
+        assert len(state.test_cases) == 1
+        assert state.test_cases[0].input_description == "Invoice from Acme Corp, total $500."
+
+    def test_test_cases_carried_into_generate_spec(self, tmp_path):
+        from core.discovery_agent import process_message, DiscoveryState
+        from core.spec_generator import generate_spec
+        client, sample_path = self._make_client_with_test_cases(tmp_path)
+        state, _, _, _ = process_message(
+            [],
+            DiscoveryState(),
+            "Process invoices.",
+            uploaded_files=[sample_path],
+            _client=client,
+        )
+        spec = generate_spec(state)
+        assert len(spec.test_cases) == 1
+        assert spec.test_cases[0].expected_output_data == {"vendor": "Acme Corp", "total": "500"}
+
+    def test_real_file_content_embedded_in_system_prompt(self, tmp_path):
+        from core.discovery_agent import process_message, DiscoveryState
+        client, sample_path = self._make_client_with_test_cases(tmp_path)
+        process_message(
+            [],
+            DiscoveryState(),
+            "Here are our files.",
+            uploaded_files=[sample_path],
+            _client=client,
+        )
+        call_kwargs = client.messages.create.call_args.kwargs
+        system_prompt = call_kwargs["system"]
+        assert "Acme Corp" in system_prompt
+
+
+# ---------------------------------------------------------------------------
+# Graceful degradation: non-existent uploaded_files path must not raise
+# ---------------------------------------------------------------------------
+
+
+class TestUploadedFilesGracefulDegradation:
+    def test_nonexistent_path_does_not_raise(self):
+        block = MagicMock()
+        block.type = "tool_use"
+        block.name = "update_discovery_state"
+        block.input = {"reply": "Tell me more.", "asked_followup_question": True, "question_type": "free_text"}
+        response = MagicMock()
+        response.content = [block]
+        client = MagicMock()
+        client.messages.create.return_value = response
+
+        state, reply, ready, _ = process_message(
+            [],
+            DiscoveryState(),
+            "Process invoices.",
+            uploaded_files=["/does/not/exist/sample.pdf"],
+            _client=client,
+        )
+        assert isinstance(reply, str)
+        assert isinstance(state, DiscoveryState)
+
+    def test_nonexistent_path_placeholder_in_system_prompt(self):
+        block = MagicMock()
+        block.type = "tool_use"
+        block.name = "update_discovery_state"
+        block.input = {"reply": "Q.", "asked_followup_question": True, "question_type": "free_text"}
+        response = MagicMock()
+        response.content = [block]
+        client = MagicMock()
+        client.messages.create.return_value = response
+
+        process_message(
+            [],
+            DiscoveryState(),
+            "Hi.",
+            uploaded_files=["/no/such/file.txt"],
+            _client=client,
+        )
+        system_prompt = client.messages.create.call_args.kwargs["system"]
+        assert "file not found" in system_prompt

@@ -69,6 +69,9 @@ class MessageResponse(BaseModel):
     conversation_id: str
     ready_for_spec: bool
     missing_fields: list[str]
+    question_type: Optional[str] = None
+    suggested_answers: list[str] = []
+    confidence_gaps: list[str] = []
 
 
 class UploadResponse(BaseModel):
@@ -175,15 +178,29 @@ def _to_field_header(key: str) -> str:
     return key.replace("_", " ").title()
 
 
-def _collect_field_keys(results: list) -> list[str]:
-    """Return unique extracted-field keys in order of first appearance, excluding internals."""
+def _collect_field_keys(
+    results: list,
+    preferred_order: Optional[list[str]] = None,
+) -> list[str]:
+    """Return unique extracted-field keys, preferred_order fields first, then first-appearance."""
     keys: list[str] = []
     seen: set[str] = set()
+
+    if preferred_order:
+        for pf in preferred_order:
+            norm = pf.lower().replace(" ", "_")
+            if norm not in seen and norm != "filename":
+                keys.append(norm)
+                seen.add(norm)
+
     for result in results:
         for key in result.extracted_fields:
-            if key not in seen and key != "_extraction_notes" and key.lower() != "filename":
+            normalised = key.lower().replace(" ", "_")
+            if (normalised not in seen
+                    and normalised != "_extraction_notes"
+                    and normalised != "filename"):
                 keys.append(key)
-                seen.add(key)
+                seen.add(normalised)
     return keys
 
 
@@ -279,6 +296,23 @@ def update_project(
     return {"id": project.id, "name": project.name}
 
 
+@router.delete(
+    "/projects/{project_id}",
+    status_code=204,
+    summary="Delete a project and all its associated data",
+)
+def delete_project(
+    project_id: str,
+    db: Session = Depends(get_db),
+) -> None:
+    """Permanently delete a project. Cascade deletes all related records."""
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    db.delete(project)
+    db.commit()
+
+
 @router.get(
     "/projects/{project_id}/state",
     response_model=ProjectStateResponse,
@@ -357,7 +391,7 @@ def send_message(
     )
 
     # Call the discovery agent — prior history excludes the new message.
-    updated_state, reply, ready_for_spec = process_message(
+    updated_state, reply, ready_for_spec, ui_metadata = process_message(
         conversation_history=conversation.messages,
         current_state=current_state,
         new_message=body.message,
@@ -378,6 +412,9 @@ def send_message(
         conversation_id=conversation.id,
         ready_for_spec=ready_for_spec,
         missing_fields=updated_state.missing_fields(),
+        question_type=ui_metadata.get("question_type"),
+        suggested_answers=ui_metadata.get("suggested_answers", []),
+        confidence_gaps=ui_metadata.get("confidence_gaps", []),
     )
 
 
@@ -593,6 +630,12 @@ def _file_type_label(file_type: str) -> str:
         "application/json": "JSON",
         "image/png": "PNG image",
         "image/jpeg": "JPEG image",
+        "image/jpg": "JPEG image",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "Word document",
+        "application/msword": "Word document",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "Excel file",
+        "application/vnd.ms-excel": "Excel file",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": "PowerPoint file",
         "any": "Any file",
     }
     return _MAP.get(file_type.lower(), file_type)
@@ -650,7 +693,15 @@ def get_agent_summary(
 
     # Derived fields from spec
     inputs = spec_data.get("inputs", [])
-    input_types = [_file_type_label(inp.get("file_type", "")) for inp in inputs]
+    input_types = []
+    for inp in inputs:
+        file_type_str = inp.get("file_type", "")
+        for ft in file_type_str.split(","):
+            ft = ft.strip()
+            if ft:
+                label = _file_type_label(ft)
+                if label not in input_types:
+                    input_types.append(label)
     outputs = spec_data.get("outputs", [])
     output_description = outputs[0]["description"] if outputs else ""
 
@@ -906,7 +957,9 @@ async def run_agent_csv(
     async for result in sandbox.run_on_files(config, saved_paths, spec):
         results.append(result)
 
-    field_keys = _collect_field_keys(results)
+    field_keys = _collect_field_keys(
+        results, preferred_order=spec.expected_output_fields or None
+    )
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -1078,9 +1131,12 @@ def get_run_csv(
     seen: set[str] = set()
     for result in run.results:
         for key in (result.get("extracted_fields") or {}):
-            if key not in seen and key != "_extraction_notes" and key.lower() != "filename":
+            normalised = key.lower().replace(" ", "_")
+            if (normalised not in seen
+                    and normalised != "_extraction_notes"
+                    and normalised != "filename"):
                 field_keys.append(key)
-                seen.add(key)
+                seen.add(normalised)
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -1332,7 +1388,9 @@ async def run_agent_to_sheets(
     duration = round(_time.monotonic() - start, 2)
 
     # Build header + data rows using same field-key logic as CSV export
-    field_keys = _collect_field_keys(all_results)
+    field_keys = _collect_field_keys(
+        all_results, preferred_order=spec.expected_output_fields or None
+    )
     headers = ["Filename"] + [_to_field_header(k) for k in field_keys] + ["Review Flag", "Error"]
     rows: list[list] = []
     for result in all_results:

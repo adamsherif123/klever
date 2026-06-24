@@ -5,7 +5,7 @@ Extracts readable text from uploaded files so Claude can see actual content
 rather than just filenames. Caps output at MAX_CHARS to keep it within a
 reasonable fraction of the model's context window.
 
-Supported: .pdf, .txt
+Supported: .pdf, .txt, .csv, .docx
 Unsupported: returns a clear placeholder — never raises.
 """
 
@@ -32,8 +32,12 @@ def extract_file_content(file_path: str) -> str:
 
     if suffix == ".txt":
         return _read_text(path)
+    elif suffix == ".csv":
+        return _read_text(path)
     elif suffix == ".pdf":
         return _read_pdf(path)
+    elif suffix == ".docx":
+        return _read_docx(path)
     else:
         return (
             f"[file type not yet supported for content extraction: "
@@ -71,6 +75,23 @@ def _read_pdf(path: Path) -> str:
         return _truncate(full_text)
     except Exception as exc:
         return f"[error reading PDF {path.name}: {exc}]"
+
+
+def _read_docx(path: Path) -> str:
+    try:
+        import docx
+    except ImportError:
+        return "[python-docx is not installed — run: pip install python-docx]"
+
+    try:
+        doc = docx.Document(str(path))
+        paragraphs = [p.text for p in doc.paragraphs if p.text.strip()]
+        full_text = "\n".join(paragraphs).strip()
+        if not full_text:
+            return f"[no text extracted from {path.name} — the document may be empty or image-only]"
+        return _truncate(full_text)
+    except Exception as exc:
+        return f"[error reading Word document {path.name}: {exc}]"
 
 
 def _truncate(text: str) -> str:

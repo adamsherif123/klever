@@ -130,7 +130,9 @@ class ClassifyRouteTemplate(Template):
         sections.append(
             textwrap.dedent("""\
                 ## General Instructions
+                - Return ONLY the fields specified in the output section above. Do not add summaries, counts, totals, metadata, status fields, or any key not explicitly requested. Every key in your JSON response must correspond directly to a field the user asked for. If you are tempted to add a helpful extra field, do not — omit it entirely.
                 - Classify based only on what is explicitly stated in the message.
+                - Respond with a single JSON object and nothing else. Do NOT return CSV, include a header row, or put multiple fields inside one string.
                 - Output a single valid JSON object with keys matching the output fields.
                 - Do not add fields that were not specified.
                 - If the message is ambiguous, choose the closest matching category and note the ambiguity in an '_notes' key.""")

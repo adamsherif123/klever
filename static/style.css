@@ -156,6 +156,61 @@ body {
 .project-item:hover .project-edit-btn { opacity: 0.7; }
 .project-edit-btn:hover { opacity: 1 !important; color: var(--accent); }
 
+.project-delete-btn {
+  flex-shrink: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #999;
+  padding: 2px 4px;
+  border-radius: 3px;
+  opacity: 0;
+  transition: opacity .12s;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+}
+.project-item:hover .project-delete-btn { opacity: 0.7; }
+.project-delete-btn:hover { opacity: 1 !important; color: #dc2626; }
+
+.project-delete-confirm-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 2px 0;
+}
+.project-delete-confirm-label {
+  font-size: 12px;
+  color: var(--text-muted);
+  flex: 1;
+  min-width: 0;
+}
+.project-delete-confirm-btn {
+  background: #dc2626;
+  color: white;
+  border: none;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-family: var(--font);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.project-delete-confirm-btn:hover { background: #b91c1c; }
+.project-delete-cancel-btn {
+  background: #e5e7eb;
+  color: #374151;
+  border: none;
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-family: var(--font);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.project-delete-cancel-btn:hover { background: #d1d5db; }
+
 .project-name-input {
   font-family: var(--font);
   font-size: 13px;
@@ -474,8 +529,9 @@ body {
   line-height: 1.5;
   color: var(--text);
   background: var(--surface);
-  min-height: 38px;
-  max-height: 160px;
+  min-height: 44px;
+  max-height: 120px;
+  height: auto;
   overflow-y: auto;
   outline: none;
   transition: border-color .15s;
@@ -557,6 +613,12 @@ body {
 .status-all-done {
   font-size: 13px;
   color: var(--success-fg);
+  font-weight: 600;
+}
+
+.status-depth {
+  font-size: 13px;
+  color: #d97706;
   font-weight: 600;
 }
 
@@ -1549,3 +1611,74 @@ body {
   word-break: break-word;
   margin: 0;
 }
+
+/* ── Suggestion answer buttons ───────────────────────────────────────────── */
+
+.suggested-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+  margin-left: 12px;
+}
+
+.suggestion-btn {
+  background: white;
+  border: 1.5px solid var(--accent);
+  color: var(--accent);
+  border-radius: 20px;
+  padding: 6px 16px;
+  font-size: 13px;
+  font-family: var(--font);
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+
+.suggestion-btn:hover {
+  background: var(--accent);
+  color: white;
+}
+
+.suggestion-btn:disabled,
+.suggestions-expired .suggestion-btn {
+  border-color: #ccc;
+  color: #999;
+  pointer-events: none;
+  cursor: default;
+}
+
+/* ── Inline file upload zone (shown for file_request questions) ───────────── */
+
+.inline-upload-zone {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  margin-left: 12px;
+  padding: 10px 14px;
+  border: 1.5px dashed #ccc;
+  border-radius: 8px;
+  font-size: 13px;
+  color: #666;
+  background: #fafafa;
+  flex-wrap: wrap;
+}
+
+.inline-file-input {
+  font-size: 12px;
+  font-family: var(--font);
+}
+
+.inline-upload-btn {
+  background: var(--accent);
+  color: white;
+  border: none;
+  border-radius: 6px;
+  padding: 5px 12px;
+  font-size: 12px;
+  cursor: pointer;
+  font-family: var(--font);
+}
+
+.inline-upload-btn:hover { opacity: 0.85; }
+.inline-upload-btn:disabled { opacity: 0.5; cursor: not-allowed; }

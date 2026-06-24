@@ -250,3 +250,26 @@ def test_build_all_applicable_task_types(template, valid_spec):
         valid_spec.task_type = task_type
         ok, errors = template.validate(valid_spec)
         assert ok is True, f"validate() failed for task_type={task_type!r}: {errors}"
+
+
+def test_build_system_prompt_contains_strict_output_shape_instruction(template, valid_spec):
+    config = template.build(valid_spec)
+    prompt = config.system_prompt
+    assert "Output Format — Strict" in prompt
+    assert "Do NOT return CSV" in prompt
+    assert "single JSON object" in prompt
+
+
+def test_build_system_prompt_lists_expected_output_fields_when_set(template, valid_spec):
+    valid_spec.expected_output_fields = [
+        "invoice_number", "invoice_date", "supplier_name", "total_amount_due"
+    ]
+    config = template.build(valid_spec)
+    prompt = config.system_prompt
+    assert "invoice_number" in prompt
+    assert "invoice_date" in prompt
+    assert "supplier_name" in prompt
+    assert "total_amount_due" in prompt
+    assert "EXACTLY these keys" in prompt
+    # Skeleton should be present as a JSON object with empty string values
+    assert '"invoice_number": ""' in prompt

@@ -121,7 +121,7 @@ def main() -> None:
     print("Klever is thinking...\n")
 
     try:
-        state, reply, ready = process_message(
+        state, reply, ready, _ = process_message(
             conversation_history=history,
             current_state=state,
             new_message=OPENING_MESSAGE,
@@ -151,7 +151,7 @@ def main() -> None:
         print("Klever is thinking...\n")
 
         try:
-            state, reply, ready = process_message(
+            state, reply, ready, _ = process_message(
                 conversation_history=history,
                 current_state=state,
                 new_message=user_msg,

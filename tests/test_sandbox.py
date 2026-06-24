@@ -24,8 +24,12 @@ from core.sandbox import (
     _check_arithmetic,
     _check_missing_fields,
     _flatten_nested_dicts,
+    _looks_like_csv_container,
+    _normalize_extracted_fields,
+    _order_fields,
     _parse_expected_fields,
     _parse_json_response,
+    _try_hoist_csv,
 )
 from core.spec_schema import AgentSpec, IOSpec
 from storage.db import get_db
@@ -237,6 +241,383 @@ class TestFlattenNestedDicts:
             {"step": 2, "result": "scored"},
         ]
         assert result["_workflow_complete"] is True
+
+    def test_two_level_nested_dict_flattens_to_top(self):
+        data = {"outer": {"inner": {"value": "deep"}}}
+        result = _flatten_nested_dicts(data)
+        assert result == {"value": "deep"}
+        assert "outer" not in result
+        assert "inner" not in result
+
+    def test_three_level_nested_dict_flattens_correctly(self):
+        data = {"a": {"b": {"c": {"leaf": "found"}}}}
+        result = _flatten_nested_dicts(data)
+        assert result == {"leaf": "found"}
+
+    def test_four_level_nested_dict_only_flattens_three_levels(self):
+        # 4 levels deep — the 4th level dict is NOT unwrapped
+        data = {"a": {"b": {"c": {"d": {"e": "too_deep"}}}}}
+        result = _flatten_nested_dicts(data)
+        assert "a" not in result
+        assert "b" not in result
+        assert "c" not in result
+        assert result["d"] == {"e": "too_deep"}
+
+    def test_lists_inside_nested_dicts_are_preserved(self):
+        data = {"outer": {"names": ["Alice", "Bob"], "count": 2}}
+        result = _flatten_nested_dicts(data)
+        assert result["names"] == ["Alice", "Bob"]
+        assert result["count"] == 2
+        assert "outer" not in result
+
+    def test_underscore_keys_never_flattened_regardless_of_value(self):
+        # Even if the value of an underscore key is a dict, it is never expanded
+        data = {"_notes": {"internal": "hidden"}, "_workflow_complete": False}
+        result = _flatten_nested_dicts(data)
+        assert result["_notes"] == {"internal": "hidden"}
+        assert result["_workflow_complete"] is False
+        assert "internal" not in result
+
+    def test_single_element_list_of_dict_is_unwrapped(self):
+        data = {"bookings": [{"booking_id": "B001", "date": "2024-01-15"}]}
+        result = _flatten_nested_dicts(data)
+        assert result["booking_id"] == "B001"
+        assert result["date"] == "2024-01-15"
+        assert "bookings" not in result
+
+    def test_multi_element_list_of_dicts_preserved(self):
+        data = {"bookings": [{"id": "1"}, {"id": "2"}]}
+        result = _flatten_nested_dicts(data)
+        assert result["bookings"] == [{"id": "1"}, {"id": "2"}]
+
+    def test_single_element_list_collision_shallower_key_wins(self):
+        data = {"date": "top_level", "records": [{"date": "nested", "amount": "100"}]}
+        result = _flatten_nested_dicts(data)
+        assert result["date"] == "top_level"
+        assert result["amount"] == "100"
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: _normalize_extracted_fields
+# ---------------------------------------------------------------------------
+
+
+class TestNormalizeExtractedFields:
+    def test_single_element_list_of_dict_unwrapped_to_flat_fields(self):
+        data = {"bookings": [{"booking_id": "B001", "date": "2024-01-15"}]}
+        result = _normalize_extracted_fields(data)
+        assert result["booking_id"] == "B001"
+        assert result["date"] == "2024-01-15"
+        assert "bookings" not in result
+
+    def test_nested_dict_flattened_to_top_level(self):
+        data = {"details": {"vendor": "Acme", "amount": "500"}}
+        result = _normalize_extracted_fields(data)
+        assert result["vendor"] == "Acme"
+        assert result["amount"] == "500"
+        assert "details" not in result
+
+    def test_two_level_nested_dict_flattened(self):
+        data = {"outer": {"inner": {"value": "deep"}}}
+        result = _normalize_extracted_fields(data)
+        assert result["value"] == "deep"
+        assert "outer" not in result
+        assert "inner" not in result
+
+    def test_multi_element_list_of_dicts_to_semicolon_string(self):
+        data = {"rows": [{"id": "A", "name": "X"}, {"id": "B", "name": "Y"}]}
+        result = _normalize_extracted_fields(data)
+        assert result["rows"] == "id=A, name=X; id=B, name=Y"
+
+    def test_list_of_strings_to_comma_joined_string(self):
+        data = {"fields": ["booking_id", "date", "email"]}
+        result = _normalize_extracted_fields(data)
+        assert result["fields"] == "booking_id, date, email"
+
+    def test_boolean_true_to_yes(self):
+        data = {"approved": True}
+        result = _normalize_extracted_fields(data)
+        assert result["approved"] == "Yes"
+
+    def test_boolean_false_to_no(self):
+        data = {"approved": False}
+        result = _normalize_extracted_fields(data)
+        assert result["approved"] == "No"
+
+    def test_string_true_to_yes(self):
+        data = {"verified": "true"}
+        result = _normalize_extracted_fields(data)
+        assert result["verified"] == "Yes"
+
+    def test_string_false_to_no(self):
+        data = {"verified": "false"}
+        result = _normalize_extracted_fields(data)
+        assert result["verified"] == "No"
+
+    def test_none_value_key_removed(self):
+        data = {"amount": None, "vendor": "Acme"}
+        result = _normalize_extracted_fields(data)
+        assert "amount" not in result
+        assert result["vendor"] == "Acme"
+
+    def test_string_null_key_removed(self):
+        data = {"missing_field": "null", "vendor": "Acme"}
+        result = _normalize_extracted_fields(data)
+        assert "missing_field" not in result
+        assert result["vendor"] == "Acme"
+
+    def test_integer_value_to_string(self):
+        data = {"word_count": 1200}
+        result = _normalize_extracted_fields(data)
+        assert result["word_count"] == "1200"
+
+    def test_float_value_to_string(self):
+        data = {"confidence": 0.95}
+        result = _normalize_extracted_fields(data)
+        assert result["confidence"] == "0.95"
+
+    def test_underscore_key_with_dict_value_not_flattened(self):
+        data = {"_notes": {"internal": "hidden"}, "name": "doc"}
+        result = _normalize_extracted_fields(data)
+        assert result["_notes"] == {"internal": "hidden"}
+        assert "internal" not in result
+
+    def test_underscore_key_with_list_value_not_touched(self):
+        data = {
+            "_steps": [{"step": 1, "result": "done"}, {"step": 2, "result": "ok"}],
+            "_workflow_complete": True,
+        }
+        result = _normalize_extracted_fields(data)
+        assert result["_steps"] == [{"step": 1, "result": "done"}, {"step": 2, "result": "ok"}]
+        assert result["_workflow_complete"] is True
+
+    def test_empty_dict_returns_empty_dict(self):
+        assert _normalize_extracted_fields({}) == {}
+
+    def test_mixed_input_all_normalized_correctly(self):
+        data = {
+            "nested": {"vendor": "Acme"},
+            "tags": ["urgent", "review"],
+            "count": 3,
+            "active": True,
+            "deleted": None,
+            "flat": "already fine",
+            "_steps": [{"step": 1}],
+        }
+        result = _normalize_extracted_fields(data)
+        assert result["vendor"] == "Acme"
+        assert "nested" not in result
+        assert result["tags"] == "urgent, review"
+        assert result["count"] == "3"
+        assert result["active"] == "Yes"
+        assert "deleted" not in result
+        assert result["flat"] == "already fine"
+        assert result["_steps"] == [{"step": 1}]
+
+    def test_string_true_case_insensitive(self):
+        data = {"flag": "TRUE", "other": "False"}
+        result = _normalize_extracted_fields(data)
+        assert result["flag"] == "Yes"
+        assert result["other"] == "No"
+
+    def test_key_booking_id_space_normalized_to_snake_case(self):
+        data = {"Booking Id": "B001"}
+        result = _normalize_extracted_fields(data)
+        assert result["booking_id"] == "B001"
+        assert "Booking Id" not in result
+
+    def test_key_client_name_space_normalized_to_snake_case(self):
+        data = {"Client Name": "Acme Corp"}
+        result = _normalize_extracted_fields(data)
+        assert result["client_name"] == "Acme Corp"
+        assert "Client Name" not in result
+
+    def test_underscore_prefixed_key_unchanged_by_key_normalization(self):
+        data = {"_steps": [{"step": 1}], "_workflow_complete": True}
+        result = _normalize_extracted_fields(data)
+        assert "_steps" in result
+        assert "_workflow_complete" in result
+
+    def test_mixed_case_keys_all_normalize_to_snake_case(self):
+        data = {
+            "Issue Category": "billing",
+            "BOOKING_ID": "B099",
+            "Client Name": "Test Co",
+            "_notes": "internal",
+        }
+        result = _normalize_extracted_fields(data)
+        assert result["issue_category"] == "billing"
+        assert result["booking_id"] == "B099"
+        assert result["client_name"] == "Test Co"
+        assert result["_notes"] == "internal"
+        assert "Issue Category" not in result
+        assert "BOOKING_ID" not in result
+        assert "Client Name" not in result
+
+    def test_leading_space_key_stripped_and_normalized(self):
+        data = {" notes": "some notes", "vendor": "Acme"}
+        result = _normalize_extracted_fields(data)
+        assert result["notes"] == "some notes"
+        assert "notes" in result
+        assert " notes" not in result
+
+    def test_leading_space_on_underscore_key_stripped_preserves_prefix(self):
+        data = {" _steps": [{"step": 1}], "name": "doc"}
+        result = _normalize_extracted_fields(data)
+        assert "_steps" in result
+        assert result["_steps"] == [{"step": 1}]
+        assert " _steps" not in result
+
+    def test_csv_string_value_hoisted_as_flat_fields(self):
+        data = {"results_csv": "Name,Score\nJames Whitfield,10"}
+        result = _normalize_extracted_fields(data)
+        assert result.get("name") == "James Whitfield"
+        assert result.get("score") == "10"
+        assert "results_csv" not in result
+
+    def test_csv_string_multiple_data_rows_uses_first_row(self):
+        data = {"results_csv": "Name,Score\nAlice,90\nBob,80"}
+        result = _normalize_extracted_fields(data)
+        assert result.get("name") == "Alice"
+        assert result.get("score") == "90"
+        assert "results_csv" not in result
+
+    def test_normal_string_not_treated_as_csv(self):
+        data = {"summary": "This is a plain string with no newlines."}
+        result = _normalize_extracted_fields(data)
+        assert result.get("summary") == "This is a plain string with no newlines."
+
+    def test_json_looking_string_not_parsed_as_csv(self):
+        data = {"raw": '{"key": "value", "other": 1}'}
+        result = _normalize_extracted_fields(data)
+        assert result.get("raw") == '{"key": "value", "other": 1}'
+        assert "key" not in result
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: CSV container drop behavior (Task 3 safety-net tests)
+# ---------------------------------------------------------------------------
+
+
+class TestCsvContainerDropBehavior:
+    """Tests for the guarded drop path added to _normalize_extracted_fields."""
+
+    _ORDERED = [
+        "invoice_number",
+        "invoice_date",
+        "supplier_name",
+        "supplier_address",
+        "subtotal",
+        "vat",
+        "total_amount_due",
+        "payment_terms",
+    ]
+    # Real failing shape: unquoted values that contain commas break the
+    # header/data row count check, causing the blob to fall through.
+    _UNQUOTED_BLOB = (
+        "Invoice Number,Invoice Date,Supplier Name,Supplier Address,"
+        "Subtotal,VAT,Total Amount Due,Payment Terms\n"
+        "INV-2026-0103,June 10, 2026,CleanSpace Facilities,"
+        "8 Industrial Way, Birmingham B12 0LT,£512.00,£102.40,£614.40,"
+        "30 days from invoice date"
+    )
+
+    def test_unquoted_comma_blob_key_dropped(self):
+        data = {"invoice_data_csv": self._UNQUOTED_BLOB}
+        result = _normalize_extracted_fields(data, ordered_keys=self._ORDERED)
+        assert "invoice_data_csv" not in result, (
+            "raw CSV blob must be dropped, not surfaced as a column"
+        )
+
+    def test_unquoted_comma_blob_expected_fields_absent(self):
+        # Fields absent → caller's missing-fields check flags the row REVIEW
+        data = {"invoice_data_csv": self._UNQUOTED_BLOB}
+        result = _normalize_extracted_fields(data, ordered_keys=self._ORDERED)
+        for field in self._ORDERED:
+            assert field not in result, (
+                f"expected field '{field}' should be absent so REVIEW flag fires"
+            )
+
+    def test_clean_quoted_csv_blob_still_hoisted(self):
+        # Success path must remain intact after the refactor
+        data = {"results_csv": 'Name,Score\n"James Whitfield",10'}
+        result = _normalize_extracted_fields(data)
+        assert result.get("name") == "James Whitfield"
+        assert result.get("score") == "10"
+        assert "results_csv" not in result
+
+    def test_legitimate_multiline_freetext_preserved(self):
+        # Two-token first line (< 3) with sentence punctuation on second line
+        # must NOT be classified as a CSV container.
+        data = {"notes": "line one, with a comma\nline two, more text."}
+        result = _normalize_extracted_fields(data)
+        assert result.get("notes") == "line one, with a comma\nline two, more text."
+
+    def test_flat_dict_unchanged(self):
+        # Regression guard: plain dict must pass through untouched
+        data = {
+            "invoice_number": "INV-001",
+            "total": "£500",
+            "supplier": "Acme Ltd",
+        }
+        result = _normalize_extracted_fields(data)
+        assert result["invoice_number"] == "INV-001"
+        assert result["total"] == "£500"
+        assert result["supplier"] == "Acme Ltd"
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: _order_fields
+# ---------------------------------------------------------------------------
+
+
+class TestOrderFields:
+    def test_ordered_keys_placed_first_in_correct_order(self):
+        fields = {"score": "10", "candidate_name": "Alice", "notes": "good"}
+        result = _order_fields(fields, ["candidate_name", "score"])
+        keys = list(result.keys())
+        assert keys.index("candidate_name") < keys.index("score")
+        assert keys.index("score") < keys.index("notes")
+
+    def test_underscore_keys_go_last_regardless_of_input_order(self):
+        fields = {"_steps": [], "score": "10", "_workflow_complete": True, "name": "Alice"}
+        result = _order_fields(fields, ["name", "score"])
+        keys = list(result.keys())
+        assert keys.index("name") < keys.index("_steps")
+        assert keys.index("score") < keys.index("_workflow_complete")
+
+    def test_secondary_keys_between_primary_and_internal(self):
+        fields = {"_notes": "x", "extra": "bonus", "score": "10", "name": "Alice"}
+        result = _order_fields(fields, ["name", "score"])
+        keys = list(result.keys())
+        assert keys.index("name") < keys.index("extra")
+        assert keys.index("score") < keys.index("extra")
+        assert keys.index("extra") < keys.index("_notes")
+
+    def test_case_insensitive_matching(self):
+        fields = {"candidate_name": "Bob", "score": "8"}
+        result = _order_fields(fields, ["Candidate Name", "Score"])
+        keys = list(result.keys())
+        assert keys.index("candidate_name") < keys.index("score")
+
+    def test_all_fields_preserved(self):
+        fields = {"score": "5", "name": "X", "_steps": [], "extra": "y"}
+        result = _order_fields(fields, ["name", "score"])
+        assert set(result.keys()) == {"score", "name", "_steps", "extra"}
+
+
+class TestNormalizeExtractedFieldsOrdering:
+    def test_ordered_keys_param_reorders_output(self):
+        data = {"score": "90", "candidate_name": "Alice", "notes": "good"}
+        result = _normalize_extracted_fields(data, ordered_keys=["candidate_name", "score"])
+        keys = list(result.keys())
+        assert keys[0] == "candidate_name"
+
+    def test_ordered_keys_none_is_backward_compatible(self):
+        data = {"vendor": "Acme", "amount": "100"}
+        result_without = _normalize_extracted_fields(data)
+        result_with_none = _normalize_extracted_fields(data, ordered_keys=None)
+        assert result_without == result_with_none
 
 
 # ---------------------------------------------------------------------------
@@ -582,8 +963,8 @@ class TestRunOnFiles:
         r = results[0]
 
         assert "csv_row" not in r.extracted_fields
-        assert r.extracted_fields.get("Title") == "Research Paper"
-        assert r.extracted_fields.get("Findings") == "Key insights"
+        assert r.extracted_fields.get("title") == "Research Paper"
+        assert r.extracted_fields.get("findings") == "Key insights"
 
     def test_nested_dict_conflict_top_level_wins(self, tmp_path):
         txt = tmp_path / "doc.txt"
@@ -602,8 +983,8 @@ class TestRunOnFiles:
         r = results[0]
 
         assert "csv_row" not in r.extracted_fields
-        assert r.extracted_fields.get("Title") == "Top Level Title"
-        assert r.extracted_fields.get("Extra") == "value"
+        assert r.extracted_fields.get("title") == "Top Level Title"
+        assert r.extracted_fields.get("extra") == "value"
 
 
 # ---------------------------------------------------------------------------

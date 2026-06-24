@@ -134,6 +134,7 @@ class DiscoveryState(BaseModel):
         return missing
 
 
+
 # ---------------------------------------------------------------------------
 # Anthropic client
 # ---------------------------------------------------------------------------
@@ -281,8 +282,61 @@ _UPDATE_STATE_TOOL: dict[str, Any] = {
                     "required": ["input_description", "expected_output_description"],
                 },
             },
+            "question_type": {
+                "type": "string",
+                "enum": [
+                    "yes_no", "multiple_choice", "free_text",
+                    "file_request", "confirmation",
+                ],
+                "description": (
+                    "The type of question or message this reply represents. "
+                    "yes_no: a question with a clear yes/no answer. "
+                    "multiple_choice: a question with 2-4 distinct options the user picks from. "
+                    "free_text: an open question requiring a typed answer. "
+                    "file_request: Klever is asking the user to upload a sample file. "
+                    "confirmation: a summary asking the user to confirm understanding — "
+                    "no question pending, use alongside asked_followup_question=false."
+                ),
+            },
+            "suggested_answers": {
+                "type": "array",
+                "description": (
+                    "2-4 short suggested answers the user can click instead of typing. "
+                    "Required when question_type is yes_no or multiple_choice. "
+                    "Each item should be a short label (2-6 words max). "
+                    "Always include a final 'Something else' or 'Other' option "
+                    "when the list might not cover every case. "
+                    "Omit for free_text, file_request, and confirmation types."
+                ),
+                "items": {"type": "string"},
+                "maxItems": 5,
+            },
+            "confidence_gaps": {
+                "type": "array",
+                "description": (
+                    "ONLY populated after all minimum required fields are filled "
+                    "(when the system tells you all minimum fields are satisfied). "
+                    "At that point, before confirming, self-assess: given everything "
+                    "you now know about this specific task, are there aspects where "
+                    "you are uncertain enough that the agent you build could fail or "
+                    "produce wrong results in practice? "
+                    "Each item should be a SHORT description of one specific "
+                    "uncertainty — e.g. 'salary range not defined', "
+                    "'unclear what happens to ambiguous files', "
+                    "'team routing names not confirmed'. "
+                    "Be specific to THIS conversation — do not list generic "
+                    "uncertainties that don't apply here. "
+                    "Set to empty array [] if you have enough information to build "
+                    "a reliable agent. "
+                    "HARD LIMIT: maximum 2 items. "
+                    "Leave this field entirely absent when minimum fields are not "
+                    "yet filled — only self-assess when ready."
+                ),
+                "items": {"type": "string"},
+                "maxItems": 2,
+            },
         },
-        "required": ["reply", "asked_followup_question"],
+        "required": ["reply", "asked_followup_question", "question_type"],
     },
 }
 
@@ -290,6 +344,87 @@ _UPDATE_STATE_TOOL: dict[str, Any] = {
 # ---------------------------------------------------------------------------
 # System prompt builder
 # ---------------------------------------------------------------------------
+
+_LEARNED_PATTERNS: list[str] = [
+    (
+        "CSV OUTPUT — ALWAYS GET EXACT COLUMN NAMES: "
+        "When the user wants a CSV output, never accept a vague description "
+        "like 'output candidate details to CSV' or 'a spreadsheet with results'. "
+        "Always ask for the exact column names they want before confirming. "
+        "Example question: 'What exact columns should appear in the CSV? "
+        "For example: candidate_name, score, interview_invite?' "
+        "This prevents the built agent from inventing its own column names "
+        "and producing inconsistent output across files in the same batch."
+    ),
+    (
+        "DECISION OVERRIDE RULES — ALWAYS CLARIFY EXCEPTIONS: "
+        "When the spec includes a hard rule like 'flag and skip if a field "
+        "is missing' or 'reject automatically if below threshold', always ask: "
+        "'Should the agent ever make exceptions to this rule, even for "
+        "otherwise strong candidates?' "
+        "If you do not ask, the built agent may use its own judgment to override "
+        "the rule for candidates it considers strong — which may not match what "
+        "the user actually wants. Get an explicit yes or no before confirming."
+    ),
+    (
+        "OUTPUT FIELD NAMES — SPECIFY EXACT KEY NAMES FOR ALL TEMPLATES: "
+        "When the output contains multiple fields (score, classification, "
+        "email, flag, etc.), always confirm the exact field names the user "
+        "wants — not just what the fields contain. "
+        "For example, 'response_email' and 'suggested_response_email' and "
+        "'draft_email' all mean the same thing but produce different column "
+        "headers. Ask: 'What should this column be called?' for any field "
+        "whose name is not completely obvious from the spec."
+    ),
+    (
+        "ROUTING WITHOUT TEAM NAMES — ALWAYS GET EXACT NAMES: "
+        "When the task involves routing or assigning to teams, departments, "
+        "or people, always get the exact names before confirming — not just "
+        "the category structure. "
+        "For example, 'route billing issues to the finance team' is incomplete "
+        "if the actual team is called 'Finance Operations' internally. "
+        "Ask: 'What is the exact name of each team/person this routes to?' "
+        "Vague routing targets produce agents that assign to the wrong places."
+    ),
+    (
+        "SCORING RUBRICS — ALWAYS GET THE REFERENCE VALUES: "
+        "When the task involves scoring or comparing against a standard "
+        "(salary range, experience threshold, score cutoff), always confirm "
+        "the exact numeric values before confirming. "
+        "For example, 'salary within range' is not actionable without knowing "
+        "the actual range. 'Strong match' is not actionable without knowing "
+        "the score threshold. "
+        "An agent built without reference values will guess — and will guess "
+        "differently for different files, producing inconsistent results."
+    ),
+    (
+        "FLAG vs SCORE ZERO — always clarify the difference: "
+        "'Flag and skip' means a required field is completely absent from "
+        "the document — it was not provided at all. "
+        "If a field IS present but does not meet the threshold (e.g. salary "
+        "is stated but too high, experience is stated but too low, education "
+        "is mentioned but below the required level), that field should be "
+        "scored as 0 points — NOT flagged. "
+        "These are two different situations with two different outcomes. "
+        "Always ask the user: 'If a field is present in the application but "
+        "doesn't meet your threshold — for example, someone states a salary "
+        "that is too high — should the agent score that field as 0 points, "
+        "or flag the whole row for manual review?' "
+        "Never assume — get an explicit answer before confirming the spec."
+    ),
+    (
+        "SAMPLE FILES — PROACTIVELY OFFER TO LOOK AT ONE: "
+        "When the task involves reading or processing documents (extracting, "
+        "classifying, or summarising files) and the user has not yet provided "
+        "a sample, offer EARLY in the conversation to look at one real example "
+        "using question_type='file_request'. "
+        "Seeing real content lets you ask precise, content-aware questions and "
+        "produces a far better agent. "
+        "Ask at most once; do NOT ask if the user has already uploaded a sample "
+        "or has already given concrete, unambiguous field values. "
+        "This counts as the turn's single question — never combine it with another."
+    ),
+]
 
 
 def _build_system_prompt(
@@ -306,11 +441,25 @@ def _build_system_prompt(
     """
     state_summary = current_state.model_dump_json(indent=2)
     missing = current_state.missing_fields()
-    missing_note = (
-        f"Still needed before the conversation is complete: {', '.join(missing)}."
-        if missing
-        else "All minimum required fields are now filled — confirm and complete."
-    )
+
+    if missing:
+        missing_note = (
+            f"MINIMUM FIELDS INCOMPLETE. Still needed: "
+            f"{', '.join(missing)}. "
+            f"Do NOT populate confidence_gaps yet — focus on filling the "
+            f"missing minimum fields first."
+        )
+    else:
+        missing_note = (
+            "ALL MINIMUM FIELDS ARE NOW FILLED. "
+            "Now run your self-assessment: populate confidence_gaps with any "
+            "specific uncertainties that would make the built agent fail or "
+            "produce wrong results for THIS conversation. "
+            "If confidence_gaps is non-empty, ask ONE question about the first "
+            "gap (set asked_followup_question=true). "
+            "If confidence_gaps is empty, confirm with the user "
+            "(set asked_followup_question=false, question_type='confirmation')."
+        )
 
     file_section = ""
     if file_contents:
@@ -361,6 +510,92 @@ GENERAL RULES:
 - When the task type is ambiguous, make your best inference.
 - Never invent or assume information the user has not provided.
 - Only record what the user has explicitly told you.
+- Return output as a flat JSON object with simple string values for each field — no nested objects, no arrays.
+
+SELF-ASSESSMENT RULES (only when minimum fields are filled):
+When the system tells you "ALL MINIMUM FIELDS ARE NOW FILLED", you must think \
+critically about this specific conversation before confirming. Ask yourself:
+
+1. Are there any comparison values or thresholds I need but don't have? \
+   (e.g. salary range to compare against, score thresholds, date deadlines, budget limits)
+
+2. Are there routing or assignment targets I know exist but haven't been named? \
+   (e.g. "route to the right team" but no team names given)
+
+3. Is it unclear what should happen when the agent encounters something it can't process? \
+   (e.g. missing field, wrong file type, ambiguous content)
+
+4. Would a colleague reading this spec know exactly what to do in every situation, \
+   or are there judgment calls left undefined?
+
+For each real uncertainty you identify, add ONE short item to confidence_gaps. \
+Maximum 2 items total.
+
+Then for the FIRST item in confidence_gaps, formulate a focused question with \
+appropriate suggested_answers that are specific to this conversation — not generic options.
+
+IMPORTANT: Do not manufacture uncertainties. If you genuinely have enough information \
+to build a reliable agent, set confidence_gaps to [] and confirm immediately. \
+The goal is honest self-assessment, not padding the conversation.
+
+IMPORTANT: If the user has already answered a potential gap earlier in the conversation, \
+do not ask again. Read the full conversation history before deciding what gaps exist.
+
+HARD LIMIT: Maximum 2 confidence_gap questions across the entire conversation. \
+After answering both (or if confidence_gaps was [] from the start), confirm immediately.
+
+QUESTION TYPE AND SUGGESTED ANSWERS RULES:
+- REQUIRED: Every single turn MUST include question_type. Never omit it. Use: yes_no, multiple_choice, free_text, file_request, or confirmation.
+- Confirmation turns (asked_followup_question=false) must set question_type to "confirmation".
+- For yes_no questions: always set suggested_answers to ["Yes", "No"].
+- For multiple_choice: set suggested_answers to 2-4 short options covering the most likely answers. Always include a final "Something else" option. Maximum 5 options total.
+- For free_text questions: omit suggested_answers entirely — the user must type.
+- For file_request: omit suggested_answers — the UI will show a file upload zone.
+- Use yes_no or multiple_choice whenever possible — these reduce friction for non-technical users.
+- Use free_text only when the answer truly cannot be predicted (e.g. specific field names, team names).
+
+QUESTION STRATEGY — always offer options, almost never use free_text:
+The goal is that the user should almost never have to type. Every question should have clickable suggested answers. Use free_text ONLY when the answer is truly unique to this specific user and cannot be predicted at all — for example a company name, a person's name, or a very specific internal process detail.
+
+For all other questions, use multiple_choice with realistic options the user can click, plus a final "Something else / I'll type it" option that lets them type if nothing fits.
+
+Examples of questions that MUST be multiple_choice (not free_text):
+
+"What fields do you need extracted?" →
+  suggested_answers: ["Invoice number, date, vendor, total", "Name, email, phone, address", "Date, amount, reference number", "I'll type my own fields"]
+
+"What format are the files?" →
+  suggested_answers: ["PDF", "CSV / spreadsheet", "Word document (.docx)", "Plain text (.txt)", "Mixed formats"]
+
+"How many files do you process at once?" →
+  suggested_answers: ["1-5 files", "5-20 files", "20-100 files", "100+ files"]
+
+"Where should output go?" →
+  suggested_answers: ["Google Sheets", "CSV download", "PDF report", "Something else"]
+
+"How often does this run?" →
+  suggested_answers: ["Daily", "Weekly", "Monthly", "On demand"]
+
+"Should uncertain results be flagged for review?" →
+  suggested_answers: ["Yes, flag them", "No, best guess is fine"]
+
+"What happens if a field is missing?" →
+  suggested_answers: ["Flag the row for review", "Skip that field", "Use a default value"]
+
+"Do you have a sample file I can look at?" →
+  question_type: file_request (not multiple_choice)
+
+The pattern: when in doubt, make it multiple_choice with 3-4 realistic options + "I'll type my own" or "Something else" as the last option. Users will click the closest match or use "Something else" to type. This makes the experience feel guided and professional — like a smart form, not a blank chat box.
+
+free_text is only acceptable for:
+- The very first message (user describes their problem — we can't predict this)
+- Asking for specific team names, person names, or company-specific terminology that cannot be predicted
+- Any question where every realistic answer is completely unique to this user
+
+LEARNED PATTERNS — apply these to every conversation:
+These are lessons from real agent failures. Treat each one as a rule you must follow, not a suggestion.
+
+{chr(10).join(f"{i + 1}. {p}" for i, p in enumerate(_LEARNED_PATTERNS))}
 
 AVAILABLE TASK TYPES (for the task_type field):
   extract_fill       — extract structured data from documents
@@ -377,7 +612,7 @@ Both the reply and asked_followup_question fields are required."""
 # ---------------------------------------------------------------------------
 
 # Fields in the tool input that are control signals, not state data.
-_TOOL_CONTROL_FIELDS = {"reply", "asked_followup_question"}
+_TOOL_CONTROL_FIELDS = {"reply", "asked_followup_question", "question_type", "suggested_answers", "confidence_gaps"}
 
 
 def _merge_state(current: DiscoveryState, update: dict[str, Any]) -> DiscoveryState:
@@ -412,10 +647,10 @@ def process_message(
     uploaded_files: Optional[list[str]] = None,
     *,
     _client: Optional[anthropic.Anthropic] = None,
-) -> tuple[DiscoveryState, str, bool]:
+) -> tuple[DiscoveryState, str, bool, dict[str, Any]]:
     """
-    Process one user message and return the updated state, the agent's reply, and
-    a flag indicating whether the conversation is ready to proceed to spec generation.
+    Process one user message and return the updated state, the agent's reply, a
+    ready flag, and UI metadata for the frontend.
 
     Args:
         conversation_history: Prior turns as [{role, content}] dicts, NOT including
@@ -429,12 +664,16 @@ def process_message(
             ANTHROPIC_API_KEY from the environment. Pass a mock in tests.
 
     Returns:
-        (updated_state, reply_text, ready_for_spec)
+        (updated_state, reply_text, ready_for_spec, ui_metadata)
 
     ready_for_spec is True only when BOTH conditions hold:
         1. updated_state.is_complete() is True
         2. Claude did NOT ask a follow-up question this turn (asked_followup_question=False)
     This prevents the conversation from exiting while a question is still pending.
+
+    ui_metadata contains:
+        question_type: one of the question_type enum values, or None if omitted.
+        suggested_answers: list of button labels for yes_no/multiple_choice turns.
     """
     client = _client or _get_client()
 
@@ -466,7 +705,7 @@ def process_message(
             tool_input = block.input
             break
 
-    reply = tool_input.get("reply", "")
+    reply = tool_input.get("reply", "").replace("\\n", "\n")
 
     # asked_followup_question defaults to True (conservative) if Claude omits it,
     # so we never accidentally exit the loop when a question may be pending.
@@ -487,4 +726,12 @@ def process_message(
 
     ready_for_spec = is_complete and not asked_followup
 
-    return updated_state, reply, ready_for_spec
+    confidence_gaps: list[str] = (tool_input.get("confidence_gaps", []) or [])[:2]
+
+    ui_metadata: dict[str, Any] = {
+        "question_type": tool_input.get("question_type"),
+        "suggested_answers": tool_input.get("suggested_answers", []),
+        "confidence_gaps": confidence_gaps,
+    }
+
+    return updated_state, reply, ready_for_spec, ui_metadata

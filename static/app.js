@@ -217,7 +217,7 @@ function showWelcomeScreen() {
 
 // ── Chat UI ───────────────────────────────────────────────────────────────
 
-function appendMessage(role, content) {
+function appendMessage(role, content, uiMeta = null) {
   const welcome = el.messages.querySelector('.welcome-screen, .welcome-msg');
   if (welcome) welcome.remove();
 
@@ -226,11 +226,18 @@ function appendMessage(role, content) {
 
   const bubble = document.createElement('div');
   bubble.className = 'bubble';
-  bubble.textContent = content;
+  bubble.innerHTML = content
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br>');
   wrap.appendChild(bubble);
 
   el.messages.appendChild(wrap);
   el.messages.scrollTop = el.messages.scrollHeight;
+  if (role === 'assistant' && uiMeta) {
+    _renderUiMeta(wrap, uiMeta.question_type, uiMeta.suggested_answers || []);
+  }
   return wrap;
 }
 
@@ -265,11 +272,17 @@ const FIELD_LABELS = {
 };
 const FIELD_KEYS = Object.keys(FIELD_LABELS);
 
-function updateStatus(missingFields, readyForSpec) {
+function updateStatus(missingFields, readyForSpec, depthGaps) {
   if (readyForSpec) {
     el.completionBanner.hidden = false;
     el.statusContent.innerHTML =
       '<p class="status-all-done">✓ All required fields gathered</p>';
+    return;
+  }
+
+  if (depthGaps && depthGaps.length > 0) {
+    el.statusContent.innerHTML =
+      '<p class="status-depth">⚡ Almost complete — clarifying details</p>';
     return;
   }
 
@@ -407,12 +420,9 @@ function _renderAgentSummaryCard(data) {
     <p class="asc-body">${escapeHtml(data.problem_summary)}</p>`;
 
   if (data.input_types.length > 0) {
-    const chips = data.input_types
-      .map(t => `<span class="file-chip asc-chip">${escapeHtml(t)}</span>`)
-      .join('');
     html += `<div class="asc-meta-row">
       <span class="asc-meta-label">Accepts:</span>
-      <div class="file-chips asc-chips-inline">${chips}</div>
+      <div class="file-chips asc-chips-inline" id="asc-input-type-chips"></div>
     </div>`;
   }
 
@@ -495,6 +505,17 @@ function _renderAgentSummaryCard(data) {
     </div>`;
 
   el.agentViewContent.innerHTML = html;
+
+  // Render each input type as its own chip (must happen after innerHTML assignment)
+  if (data.input_types.length > 0) {
+    const chipsContainer = document.getElementById('asc-input-type-chips');
+    for (const type of data.input_types) {
+      const chip = document.createElement('span');
+      chip.className = 'file-chip asc-chip';
+      chip.textContent = type;
+      chipsContainer.appendChild(chip);
+    }
+  }
 
   // Wire up edit button (must happen after innerHTML assignment)
   const editBtn = document.getElementById('agent-edit-btn');
@@ -580,6 +601,120 @@ function renderFileChips() {
 
 // ── Send flow ─────────────────────────────────────────────────────────────
 
+// ── Suggestion button helpers ─────────────────────────────────────────────
+
+function _expireOldSuggestions() {
+  for (const div of el.messages.querySelectorAll('.suggested-answers:not(.suggestions-expired)')) {
+    div.classList.add('suggestions-expired');
+  }
+}
+
+function _applyMessageResult(result) {
+  _expireOldSuggestions();
+  appendMessage('assistant', result.reply, {
+    question_type: result.question_type,
+    suggested_answers: result.suggested_answers || [],
+  });
+  updateStatus(result.missing_fields ?? [], result.ready_for_spec, result.confidence_gaps ?? []);
+}
+
+function _renderUiMeta(wrapEl, questionType, suggestedAnswers) {
+  if ((questionType === 'yes_no' || questionType === 'multiple_choice') && suggestedAnswers.length > 0) {
+    const div = document.createElement('div');
+    div.className = 'suggested-answers';
+    for (const label of suggestedAnswers) {
+      const btn = document.createElement('button');
+      btn.className = 'suggestion-btn';
+      btn.textContent = label;
+      btn.addEventListener('click', () => {
+        div.classList.add('suggestions-expired');
+        _sendSuggestion(label);
+      });
+      div.appendChild(btn);
+    }
+    wrapEl.appendChild(div);
+  } else if (questionType === 'file_request') {
+    _renderInlineUpload(wrapEl);
+  }
+}
+
+async function _sendSuggestion(label) {
+  if (state.sending) return;
+
+  state.sending = true;
+  el.sendBtn.disabled = true;
+  el.input.disabled = true;
+
+  try {
+    appendMessage('user', label);
+    showLoadingBubble();
+    const result = await sendMessage(state.projectId, label, []);
+    removeLoadingBubble();
+    _applyMessageResult(result);
+  } catch (err) {
+    removeLoadingBubble();
+    showError(err.message);
+  } finally {
+    state.sending = false;
+    el.sendBtn.disabled = false;
+    el.input.disabled = false;
+    el.input.focus();
+  }
+}
+
+function _renderInlineUpload(wrapEl) {
+  const zone = document.createElement('div');
+  zone.className = 'inline-upload-zone';
+
+  const hint = document.createElement('span');
+  hint.textContent = '📎 Upload a sample file';
+
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.className = 'inline-file-input';
+
+  const uploadBtn = document.createElement('button');
+  uploadBtn.className = 'inline-upload-btn';
+  uploadBtn.textContent = 'Upload & continue';
+
+  uploadBtn.addEventListener('click', async () => {
+    if (!fileInput.files || fileInput.files.length === 0) return;
+    if (state.sending) return;
+    const file = fileInput.files[0];
+
+    state.sending = true;
+    el.sendBtn.disabled = true;
+    el.input.disabled = true;
+    uploadBtn.disabled = true;
+    uploadBtn.textContent = 'Uploading…';
+
+    try {
+      const { path } = await uploadFile(state.projectId, file);
+      zone.hidden = true;
+      const msgText = `I've uploaded a sample file: ${file.name}`;
+      appendMessage('user', msgText);
+      showLoadingBubble();
+      const result = await sendMessage(state.projectId, msgText, [path]);
+      removeLoadingBubble();
+      _applyMessageResult(result);
+    } catch (err) {
+      uploadBtn.disabled = false;
+      uploadBtn.textContent = 'Upload & continue';
+      showError(err.message);
+    } finally {
+      state.sending = false;
+      el.sendBtn.disabled = false;
+      el.input.disabled = false;
+      el.input.focus();
+    }
+  });
+
+  zone.appendChild(hint);
+  zone.appendChild(fileInput);
+  zone.appendChild(uploadBtn);
+  wrapEl.appendChild(zone);
+}
+
 async function handleSend() {
   const text = el.input.value.trim();
   if (!text || state.sending) return;
@@ -605,8 +740,7 @@ async function handleSend() {
     const result = await sendMessage(state.projectId, text, filePaths);
     removeLoadingBubble();
 
-    appendMessage('assistant', result.reply);
-    updateStatus(result.missing_fields ?? [], result.ready_for_spec);
+    _applyMessageResult(result);
 
   } catch (err) {
     removeLoadingBubble();
@@ -1373,7 +1507,7 @@ function createProjectItem(project) {
   item.className = 'project-item' + (project.id === state.projectId ? ' active' : '');
   item.dataset.projectId = project.id;
 
-  // Name row (name + pencil edit button)
+  // Name row (name + pencil edit button + delete button)
   const nameRow = document.createElement('div');
   nameRow.className = 'project-item-name-row';
 
@@ -1390,8 +1524,18 @@ function createProjectItem(project) {
     startInlineEdit(nameRow, nameSpan, editBtn, project.id);
   });
 
+  const deleteBtn = document.createElement('button');
+  deleteBtn.className = 'project-delete-btn';
+  deleteBtn.title = 'Delete project';
+  deleteBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4h6v2"/></svg>';
+  deleteBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    startInlineDelete(item, project.id);
+  });
+
   nameRow.appendChild(nameSpan);
   nameRow.appendChild(editBtn);
+  nameRow.appendChild(deleteBtn);
 
   // Status badge
   const badge = document.createElement('span');
@@ -1403,6 +1547,69 @@ function createProjectItem(project) {
   item.addEventListener('click', () => switchToProject(project.id));
 
   return item;
+}
+
+function startInlineDelete(item, projectId) {
+  // Save original contents so we can restore on cancel
+  const original = item.innerHTML;
+  const wasActive = item.classList.contains('active');
+
+  item.innerHTML = '';
+
+  const row = document.createElement('div');
+  row.className = 'project-delete-confirm-row';
+
+  const label = document.createElement('span');
+  label.className = 'project-delete-confirm-label';
+  label.textContent = 'Delete this project?';
+
+  const confirmBtn = document.createElement('button');
+  confirmBtn.className = 'project-delete-confirm-btn';
+  confirmBtn.textContent = 'Yes, delete';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.className = 'project-delete-cancel-btn';
+  cancelBtn.textContent = 'Cancel';
+
+  row.appendChild(label);
+  row.appendChild(confirmBtn);
+  row.appendChild(cancelBtn);
+  item.appendChild(row);
+
+  cancelBtn.addEventListener('click', e => {
+    e.stopPropagation();
+    item.innerHTML = original;
+    // Re-attach click listener lost when innerHTML was replaced
+    item.addEventListener('click', () => switchToProject(projectId));
+  });
+
+  confirmBtn.addEventListener('click', async e => {
+    e.stopPropagation();
+    try {
+      const resp = await fetch(`${API}/projects/${projectId}`, { method: 'DELETE' });
+      if (!resp.ok) { throw new Error('Delete failed'); }
+    } catch {
+      item.innerHTML = original;
+      item.addEventListener('click', () => switchToProject(projectId));
+      return;
+    }
+
+    item.remove();
+
+    // If the deleted project was active, switch to the next available one or show welcome
+    if (wasActive) {
+      const remaining = el.projectList.querySelectorAll('.project-item');
+      if (remaining.length > 0) {
+        const nextId = remaining[0].dataset.projectId;
+        switchToProject(nextId);
+      } else {
+        state.projectId = null;
+        localStorage.removeItem('lastProjectId');
+        resetUI();
+        el.projectList.innerHTML = '<p class="sidebar-hint">No projects yet.</p>';
+      }
+    }
+  });
 }
 
 function renderSidebar(projects) {
@@ -1545,7 +1752,7 @@ function renderLoadedState(data) {
   for (const msg of data.messages) {
     appendMessage(msg.role === 'user' ? 'user' : 'assistant', msg.content);
   }
-  updateStatus(data.missing_fields, data.ready_for_spec);
+  updateStatus(data.missing_fields, data.ready_for_spec, []);
 }
 
 async function initProject() {
