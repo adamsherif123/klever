@@ -54,6 +54,7 @@ const el = {
   // Output destination
   destCsvRadio:      document.getElementById('dest-csv'),
   destSheetsRadio:   document.getElementById('dest-sheets'),
+  destPdfRadio:      document.getElementById('dest-pdf'),
   sheetsOptions:     document.getElementById('sheets-options'),
   sheetsSelect:      document.getElementById('sheets-select'),
   sheetsOpenLink:    document.getElementById('sheets-open-link'),
@@ -1048,6 +1049,11 @@ function initOutputSelector() {
     _loadSheetsList();
   });
 
+  el.destPdfRadio?.addEventListener('change', () => {
+    state.outputDest = 'pdf';
+    el.sheetsOptions.hidden = true;
+  });
+
   el.sheetsSelect.addEventListener('change', () => {
     const id = el.sheetsSelect.value;
     if (id) {
@@ -1396,6 +1402,41 @@ async function downloadCsv() {
   }
 }
 
+async function runAgentPdf() {
+  if (state.runFiles.length === 0) return;
+
+  el.runBtn.disabled = true;
+  el.runStatusMsg.textContent = 'Generating PDF report…';
+  el.downloadCsvBtn.hidden = true;
+
+  const form = new FormData();
+  for (const file of state.runFiles) form.append('files', file);
+
+  try {
+    const resp = await fetch(`${API}/projects/${state.projectId}/run/pdf`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ detail: resp.statusText }));
+      throw new Error(err.detail || `HTTP ${resp.status}`);
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'klever_results.pdf';
+    a.click();
+    URL.revokeObjectURL(url);
+    el.runStatusMsg.textContent = '';
+    loadPastRuns();
+  } catch (err) {
+    el.runStatusMsg.textContent = `⚠ ${err.message}`;
+  } finally {
+    el.runBtn.disabled = false;
+  }
+}
+
 // ── Past runs ─────────────────────────────────────────────────────────────
 
 async function loadPastRuns() {
@@ -1456,8 +1497,14 @@ function _renderPastRuns(runs, list) {
     csvBtn.textContent = 'Download CSV';
     csvBtn.addEventListener('click', () => _downloadPastRunCsv(run.id, csvBtn));
 
+    const pdfBtn = document.createElement('button');
+    pdfBtn.className = 'download-csv-btn';
+    pdfBtn.textContent = 'PDF';
+    pdfBtn.addEventListener('click', () => _downloadPastRunPdf(run.id, pdfBtn));
+
     item.appendChild(meta);
     item.appendChild(csvBtn);
+    item.appendChild(pdfBtn);
     list.appendChild(item);
   }
 }
@@ -1485,6 +1532,32 @@ async function _downloadPastRunCsv(runId, btn) {
   } finally {
     btn.disabled = false;
     btn.textContent = 'Download CSV';
+  }
+}
+
+async function _downloadPastRunPdf(runId, btn) {
+  btn.disabled = true;
+  btn.innerHTML = '<span class="btn-spinner"></span>Generating…';
+
+  try {
+    const resp = await fetch(`${API}/projects/${state.projectId}/runs/${runId}/pdf`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `klever_run_${runId.slice(0, 8)}.pdf`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch {
+    const span = document.createElement('span');
+    span.className = 'csv-error-msg';
+    span.textContent = '⚠ Failed — try again';
+    btn.insertAdjacentElement('afterend', span);
+    setTimeout(() => span.remove(), 4000);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'PDF';
   }
 }
 
@@ -1858,6 +1931,8 @@ async function main() {
   el.runBtn.addEventListener('click', () => {
     if (state.outputDest === 'sheets') {
       runAgentToSheets();
+    } else if (state.outputDest === 'pdf') {
+      runAgentPdf();
     } else {
       runAgent();
     }

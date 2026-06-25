@@ -988,6 +988,81 @@ async def run_agent_csv(
 
 
 # ---------------------------------------------------------------------------
+# POST /projects/{id}/run/pdf
+# ---------------------------------------------------------------------------
+
+
+@router.post(
+    "/projects/{project_id}/run/pdf",
+    summary="Run the built agent and return results as a PDF report",
+)
+async def run_agent_pdf(
+    project_id: str,
+    files: List[UploadFile] = File(...),
+    db: Session = Depends(get_db),
+) -> Response:
+    """Same as /run but returns a downloadable, sectioned PDF report."""
+    import time as _time
+    from datetime import datetime as _dt
+
+    from core.pdf_report import build_report
+
+    if not files or all(f.filename == "" for f in files):
+        raise HTTPException(status_code=400, detail="No files were uploaded.")
+
+    config, spec = _load_agent_and_spec(project_id, db)
+    saved_paths = await _save_uploads(files)
+
+    start = _time.monotonic()
+    sandbox = Sandbox()
+    all_results: list[FileResult] = []
+    ok = review = error_count = 0
+    async for result in sandbox.run_on_files(config, saved_paths, spec):
+        if result.status == "ok":
+            ok += 1
+        elif result.status.startswith("review"):
+            review += 1
+        else:
+            error_count += 1
+        all_results.append(result)
+
+    duration = round(_time.monotonic() - start, 2)
+    total = len(all_results)
+
+    agent_name = spec.problem_summary[:80] if spec.problem_summary else "Agent Report"
+    meta = {
+        "agent_name": agent_name,
+        "run_date": _dt.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+        "ok": ok,
+        "review": review,
+        "error": error_count,
+        "total": total,
+    }
+    pdf_bytes = build_report(all_results, spec, meta)
+
+    try:
+        run = RunHistory(
+            project_id=project_id,
+            file_count=total,
+            ok_count=ok,
+            review_count=review,
+            error_count=error_count,
+            results=[r.model_dump() for r in all_results],
+            duration_seconds=duration,
+        )
+        db.add(run)
+        db.commit()
+    except Exception:
+        _logger.exception("Failed to save run history for project %s", project_id)
+
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=klever_results.pdf"},
+    )
+
+
+# ---------------------------------------------------------------------------
 # POST /projects/{id}/run/stream
 # ---------------------------------------------------------------------------
 
@@ -1126,17 +1201,20 @@ def get_run_csv(
     if run is None or run.project_id != project_id:
         raise HTTPException(status_code=404, detail="Run not found.")
 
-    # Dynamic column collection — same logic as /run/csv
-    field_keys: list[str] = []
-    seen: set[str] = set()
-    for result in run.results:
-        for key in (result.get("extracted_fields") or {}):
-            normalised = key.lower().replace(" ", "_")
-            if (normalised not in seen
-                    and normalised != "_extraction_notes"
-                    and normalised != "filename"):
-                field_keys.append(key)
-                seen.add(normalised)
+    # Load latest spec so preferred_order honours expected_output_fields (Task 4).
+    spec_row = (
+        db.query(Spec)
+        .filter(Spec.project_id == project_id)
+        .order_by(Spec.version.desc())
+        .first()
+    )
+    preferred_order: Optional[list[str]] = None
+    if spec_row:
+        _spec = AgentSpec.model_validate(spec_row.spec_data)
+        preferred_order = _spec.expected_output_fields or None
+
+    rebuilt = [FileResult.model_validate(r) for r in run.results]
+    field_keys = _collect_field_keys(rebuilt, preferred_order=preferred_order)
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -1162,6 +1240,70 @@ def get_run_csv(
     return Response(
         content=buf.getvalue(),
         media_type="text/csv",
+        headers={"Content-Disposition": f"attachment; filename={filename}"},
+    )
+
+
+# ---------------------------------------------------------------------------
+# GET /projects/{id}/runs/{run_id}/pdf
+# ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/projects/{project_id}/runs/{run_id}/pdf",
+    summary="Download PDF report for a specific past run",
+)
+def get_run_pdf(
+    project_id: str,
+    run_id: str,
+    db: Session = Depends(get_db),
+) -> Response:
+    """Re-generate a PDF report from the stored FileResult data of a past run."""
+    from core.pdf_report import build_report
+
+    project = db.get(Project, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found.")
+
+    run = db.get(RunHistory, run_id)
+    if run is None or run.project_id != project_id:
+        raise HTTPException(status_code=404, detail="Run not found.")
+
+    spec_row = (
+        db.query(Spec)
+        .filter(Spec.project_id == project_id)
+        .order_by(Spec.version.desc())
+        .first()
+    )
+    if spec_row:
+        spec = AgentSpec.model_validate(spec_row.spec_data)
+    else:
+        spec = AgentSpec(
+            task_type="extract_fill",
+            problem_summary="",
+            inputs=[],
+            outputs=[],
+            decision_logic=[],
+        )
+
+    results = [FileResult.model_validate(r) for r in run.results]
+    agent_name = spec.problem_summary[:80] if spec.problem_summary else "Agent Report"
+    run_date = run.created_at.strftime("%Y-%m-%d %H:%M UTC")
+
+    meta = {
+        "agent_name": agent_name,
+        "run_date": run_date,
+        "ok": run.ok_count,
+        "review": run.review_count,
+        "error": run.error_count,
+        "total": run.file_count,
+    }
+    pdf_bytes = build_report(results, spec, meta)
+
+    filename = f"klever_run_{run_id[:8]}.pdf"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename={filename}"},
     )
 
